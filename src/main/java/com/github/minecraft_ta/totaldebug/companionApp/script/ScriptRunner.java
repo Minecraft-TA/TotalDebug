@@ -119,19 +119,19 @@ public class ScriptRunner {
 
     public static void stopScript(int id, EntityPlayer owner) {
         synchronized (runningScripts) {
-            findScript(id, owner).ifPresent(s -> s.cancel.run());
+            findScript(id, owner).ifPresent(s -> s.getCancel().run());
         }
     }
 
     public static void stopAllScripts(EntityPlayer player) {
         synchronized (runningScripts) {
-            new ArrayList<>(runningScripts).stream().filter(s -> s.owner.getUniqueID().equals(player.getUniqueID())).forEach(s -> s.cancel.run());
+            new ArrayList<>(runningScripts).stream().filter(s -> s.getOwner().getUniqueID().equals(player.getUniqueID())).forEach(s -> s.getCancel().run());
         }
     }
 
     public static void stopAllScripts() {
         synchronized (runningScripts) {
-            new ArrayList<>(runningScripts).forEach(s -> s.cancel.run());
+            new ArrayList<>(runningScripts).forEach(s -> s.getCancel().run());
         }
     }
 
@@ -144,7 +144,7 @@ public class ScriptRunner {
     }
 
     private static Optional<Script> findScript(int id, EntityPlayer owner) {
-        return runningScripts.stream().filter(s -> s.owner.getUniqueID().equals(owner.getUniqueID()) && s.ownerScriptId == id).findFirst();
+        return runningScripts.stream().filter(s -> s.getOwner().getUniqueID().equals(owner.getUniqueID()) && s.getOwnerScriptId() == id).findFirst();
     }
 
     private static void onScriptRunCompleted(int id, EntityPlayer owner, boolean isServerSide, String className, String logOutput, Throwable ex) {
@@ -185,16 +185,4 @@ public class ScriptRunner {
         return stackTrace.substring(0, nextNewLineIndex);
     }
 
-    private static final class Script {
-
-        private final EntityPlayer owner;
-        private final int ownerScriptId;
-        private final Runnable cancel;
-
-        private Script(EntityPlayer owner, int ownerScriptId, Runnable cancel) {
-            this.owner = owner;
-            this.ownerScriptId = ownerScriptId;
-            this.cancel = cancel;
-        }
-    }
 }
