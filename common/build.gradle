@@ -2,6 +2,18 @@ architectury {
     common rootProject.enabled_platforms.split(',')
 }
 
+repositories {
+    maven {
+        url "https://packagecloud.io/tth05/repo/maven2"
+    }
+    maven {
+        url 'https://jitpack.io'
+        mavenContent {
+            includeGroup("com.github.tth05")
+        }
+    }
+}
+
 dependencies {
     // We depend on Fabric Loader here to use the Fabric @Environment annotations,
     // which get remapped to the correct annotations on each platform.
@@ -10,4 +22,10 @@ dependencies {
 
     // Architectury API. This is optional, and you can comment it out if you don't need it.
     modImplementation "dev.architectury:architectury:$rootProject.architectury_api_version"
+
+    implementation("com.github.tth05:SCNet:0fd4fa4")
+    implementation("io.github.classgraph:classgraph:4.8.146")
+    implementation("org.bitbucket.mstrobel:procyon-compilertools:0.6.0")
+    implementation("com.github.tth05:jindex:0.0.45")
+    implementation("fastutil:fastutil:5.0.9")
 }

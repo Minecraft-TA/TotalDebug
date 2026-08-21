@@ -9,7 +9,6 @@ import com.github.minecraft_ta.totaldebug.companionApp.chunkGrid.ChunkGridManage
 import com.github.minecraft_ta.totaldebug.companionApp.script.ScriptRunner;
 import com.github.minecraft_ta.totaldebug.handler.ChannelInputHandler;
 import com.github.minecraft_ta.totaldebug.handler.PacketLogger;
-import com.github.minecraft_ta.totaldebug.network.*;
 import com.github.minecraft_ta.totaldebug.network.chunkGrid.ChunkGridRequestInfoUpdateMessage;
 import com.github.minecraft_ta.totaldebug.network.chunkGrid.ReceiveDataStateMessage;
 import com.github.minecraft_ta.totaldebug.network.script.RunScriptOnServerMessage;
