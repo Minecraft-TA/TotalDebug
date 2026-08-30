@@ -13,6 +13,11 @@ import com.github.minecraft_ta.totaldebug.client.companion.message.RuntimeInvent
 import com.github.minecraft_ta.totaldebug.client.companion.message.ScriptStatusMessage;
 import com.github.minecraft_ta.totaldebug.client.companion.message.ServerHelloMessage;
 import com.github.minecraft_ta.totaldebug.client.companion.message.StopScriptMessage;
+import com.github.minecraft_ta.totaldebug.client.companion.message.runtimepatch.RuntimeAgentArtifactMessage;
+import com.github.minecraft_ta.totaldebug.client.companion.message.runtimepatch.RuntimeAgentAttachResultMessage;
+import com.github.minecraft_ta.totaldebug.client.companion.message.runtimepatch.RuntimePatchCommandMessage;
+import com.github.minecraft_ta.totaldebug.client.companion.message.runtimepatch.RuntimePatchReadyMessage;
+import com.github.minecraft_ta.totaldebug.client.companion.message.runtimepatch.RuntimePatchResultMessage;
 import com.github.minecraft_ta.totaldebug.script.ScriptStatus;
 import com.github.tth05.scnet.Client;
 import com.github.tth05.scnet.IConnectionListener;
@@ -79,6 +84,9 @@ public final class CompanionAppClient implements AutoCloseable {
             scriptId
     );
     private volatile Runnable sessionClosedHandler = () -> { };
+    private volatile Runnable runtimePatchSessionHandler = () -> { };
+    private volatile Consumer<RuntimeAgentAttachResultMessage> runtimeAgentAttachResultHandler = message -> { };
+    private volatile Consumer<RuntimePatchCommandMessage> runtimePatchCommandHandler = message -> { };
     private volatile Consumer<CompanionStartupProgress> progressListener = progress -> { };
     private volatile String sessionToken;
     private volatile long negotiatedCapabilities;
@@ -166,6 +174,37 @@ public final class CompanionAppClient implements AutoCloseable {
 
     public void setProgressListener(Consumer<CompanionStartupProgress> listener) {
         this.progressListener = Objects.requireNonNull(listener, "listener");
+    }
+
+    public void setRuntimePatchSessionHandler(Runnable handler) {
+        this.runtimePatchSessionHandler = Objects.requireNonNull(handler, "handler");
+    }
+
+    public void setRuntimeAgentAttachResultHandler(Consumer<RuntimeAgentAttachResultMessage> handler) {
+        this.runtimeAgentAttachResultHandler = Objects.requireNonNull(handler, "handler");
+    }
+
+    public void setRuntimePatchCommandHandler(Consumer<RuntimePatchCommandMessage> handler) {
+        this.runtimePatchCommandHandler = Objects.requireNonNull(handler, "handler");
+    }
+
+    public void sendRuntimeAgentArtifact(RuntimeAgentArtifactMessage message) {
+        sendRuntimePatchMessage(message);
+    }
+
+    public void sendRuntimePatchReady(RuntimePatchReadyMessage message) {
+        sendRuntimePatchMessage(message);
+    }
+
+    public void sendRuntimePatchResult(RuntimePatchResultMessage message) {
+        sendRuntimePatchMessage(message);
+    }
+
+    private void sendRuntimePatchMessage(com.github.tth05.scnet.message.AbstractMessage message) {
+        if (!hasCapability(CompanionProtocol.CAPABILITY_RUNTIME_PATCHING) || !this.client.isConnected()) {
+            throw new IllegalStateException("Companion runtime patching is not available in this session");
+        }
+        this.client.getMessageProcessor().enqueueMessage(message);
     }
 
     public void sendScriptStatus(int scriptId, ScriptStatus status) {
@@ -269,6 +308,28 @@ public final class CompanionAppClient implements AutoCloseable {
                 CompanionProtocol.DEBUG_TARGET,
                 DebugTargetMessage.class
         );
+        this.client.getMessageProcessor().registerMessage(
+                CompanionProtocol.RUNTIME_AGENT_ARTIFACT,
+                RuntimeAgentArtifactMessage.class
+        );
+        this.client.getMessageProcessor().registerMessage(
+                CompanionProtocol.RUNTIME_AGENT_ATTACH_RESULT,
+                RuntimeAgentAttachResultMessage.class,
+                RuntimeAgentAttachResultMessage::new
+        );
+        this.client.getMessageProcessor().registerMessage(
+                CompanionProtocol.RUNTIME_PATCH_READY,
+                RuntimePatchReadyMessage.class
+        );
+        this.client.getMessageProcessor().registerMessage(
+                CompanionProtocol.RUNTIME_PATCH_COMMAND,
+                RuntimePatchCommandMessage.class,
+                RuntimePatchCommandMessage::new
+        );
+        this.client.getMessageProcessor().registerMessage(
+                CompanionProtocol.RUNTIME_PATCH_RESULT,
+                RuntimePatchResultMessage.class
+        );
 
         this.client.getMessageBus().listenAlways(ServerHelloMessage.class, this::handleServerHello);
         this.client.getMessageBus().listenAlways(
@@ -296,6 +357,20 @@ public final class CompanionAppClient implements AutoCloseable {
                 return;
             }
             this.stopScriptHandler.accept(message.scriptId());
+        });
+        this.client.getMessageBus().listenAlways(RuntimeAgentAttachResultMessage.class, message -> {
+            if (!hasCapability(CompanionProtocol.CAPABILITY_RUNTIME_PATCHING)) {
+                failSession("Companion sent an agent result without negotiating runtime patching", null);
+                return;
+            }
+            this.runtimeAgentAttachResultHandler.accept(message);
+        });
+        this.client.getMessageBus().listenAlways(RuntimePatchCommandMessage.class, message -> {
+            if (!hasCapability(CompanionProtocol.CAPABILITY_RUNTIME_PATCHING)) {
+                failSession("Companion sent a runtime patch command without negotiating runtime patching", null);
+                return;
+            }
+            this.runtimePatchCommandHandler.accept(message);
         });
         this.client.addConnectionListener(new IConnectionListener() {
             @Override
@@ -368,6 +443,9 @@ public final class CompanionAppClient implements AutoCloseable {
         authentication.complete(null);
         sendDebugTarget();
         startRuntimeInventoryPreparation(false);
+        if (hasCapability(CompanionProtocol.CAPABILITY_RUNTIME_PATCHING)) {
+            this.runtimePatchSessionHandler.run();
+        }
     }
 
     private void sendDebugTarget() {

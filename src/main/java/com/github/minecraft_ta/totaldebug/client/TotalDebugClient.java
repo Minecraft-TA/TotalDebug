@@ -5,6 +5,7 @@ import com.github.minecraft_ta.totaldebug.client.companion.CompanionProgressActi
 import com.github.minecraft_ta.totaldebug.client.decompile.ClientCodeOpenService;
 import com.github.minecraft_ta.totaldebug.client.input.CodeViewInput;
 import com.github.minecraft_ta.totaldebug.client.script.ClientScriptService;
+import com.github.minecraft_ta.totaldebug.client.runtimepatch.ClientRuntimePatchController;
 import com.github.minecraft_ta.totaldebug.config.TotalDebugConfig;
 import com.github.minecraft_ta.totaldebug.TotalDebug;
 import net.minecraft.client.Minecraft;
@@ -21,6 +22,7 @@ public final class TotalDebugClient {
     private final OpenCodeOperation openCode;
     private final CodeViewInput codeViewInput;
     private final ClientScriptService scripts;
+    private final ClientRuntimePatchController runtimePatches;
 
     private TotalDebugClient(Path gameDirectory) {
         Path totalDebugDirectory = gameDirectory
@@ -46,9 +48,13 @@ public final class TotalDebugClient {
         });
         this.codeViewInput = new CodeViewInput(this::openOrFocus);
         this.scripts = new ClientScriptService(companionApp, TotalDebug.get().tickTasks());
+        this.runtimePatches = new ClientRuntimePatchController(companionApp);
         TotalDebug.get().network().installForwardedCompanionReceiver(this.scripts::handleForwardedPayload);
         companionApp.setScriptRequestHandler(this.scripts::handleRunRequest);
         companionApp.setStopScriptHandler(this.scripts::stopScript);
+        companionApp.setRuntimePatchSessionHandler(this.runtimePatches::sessionStarted);
+        companionApp.setRuntimeAgentAttachResultHandler(this.runtimePatches::acceptAgentAttachResult);
+        companionApp.setRuntimePatchCommandHandler(this.runtimePatches::acceptCommand);
         companionApp.setSessionClosedHandler(this.scripts::close);
     }
 
