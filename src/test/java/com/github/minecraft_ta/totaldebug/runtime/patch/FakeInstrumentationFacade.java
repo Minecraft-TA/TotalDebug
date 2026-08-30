@@ -5,15 +5,23 @@ import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.IllegalClassFormatException;
 import java.lang.instrument.UnmodifiableClassException;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BiFunction;
 
 final class FakeInstrumentationFacade implements InstrumentationFacade {
     private final Class<?>[] loadedClasses;
     private final Map<Class<?>, byte[]> bytecode = new IdentityHashMap<>();
-    private ClassFileTransformer transformer;
+    private final Set<Class<?>> unmodifiable = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final List<TransformerRegistration> transformers = new ArrayList<>();
     private boolean failNextRedefinition;
+    private boolean failNextTransformerRemoval;
     private int redefineCount;
+    private int retransformCount;
 
     FakeInstrumentationFacade(Map<Class<?>, byte[]> bytecode) {
         this.loadedClasses = bytecode.keySet().toArray(Class<?>[]::new);
@@ -27,7 +35,7 @@ final class FakeInstrumentationFacade implements InstrumentationFacade {
 
     @Override
     public boolean isModifiableClass(Class<?> type) {
-        return this.bytecode.containsKey(type);
+        return this.bytecode.containsKey(type) && !this.unmodifiable.contains(type);
     }
 
     @Override
@@ -42,32 +50,25 @@ final class FakeInstrumentationFacade implements InstrumentationFacade {
 
     @Override
     public void addTransformer(ClassFileTransformer transformer, boolean canRetransform) {
-        if (!canRetransform) {
-            throw new AssertionError("Runtime transformer must support retransformation");
-        }
-        if (this.transformer != null) {
-            throw new AssertionError("Only one transformer is expected in the test facade");
-        }
-        this.transformer = transformer;
+        this.transformers.add(new TransformerRegistration(transformer, canRetransform));
     }
 
     @Override
     public boolean removeTransformer(ClassFileTransformer transformer) {
-        if (this.transformer != transformer) {
+        if (this.failNextTransformerRemoval) {
+            this.failNextTransformerRemoval = false;
             return false;
         }
-        this.transformer = null;
-        return true;
+        return this.transformers.removeIf(registration -> registration.transformer == transformer);
     }
 
     @Override
     public void retransformClasses(Class<?>... types) throws UnmodifiableClassException {
+        this.retransformCount++;
         for (Class<?> type : types) {
-            byte[] current = requireBytecode(type);
-            byte[] transformed = transform(type, current);
-            if (transformed != null) {
-                this.bytecode.put(type, transformed.clone());
-            }
+            requireModifiable(type);
+            byte[] transformed = transform(type, requireBytecode(type));
+            this.bytecode.put(type, transformed);
         }
     }
 
@@ -80,10 +81,8 @@ final class FakeInstrumentationFacade implements InstrumentationFacade {
         }
         for (ClassDefinition definition : definitions) {
             Class<?> type = definition.getDefinitionClass();
-            requireBytecode(type);
-            byte[] requested = definition.getDefinitionClassFile().clone();
-            byte[] transformed = transform(type, requested);
-            this.bytecode.put(type, transformed == null ? requested : transformed.clone());
+            requireModifiable(type);
+            this.bytecode.put(type, transform(type, definition.getDefinitionClassFile()));
         }
     }
 
@@ -91,29 +90,72 @@ final class FakeInstrumentationFacade implements InstrumentationFacade {
         return requireBytecode(type).clone();
     }
 
+    void addExternalTransformer(BiFunction<Class<?>, byte[], byte[]> transformer) {
+        addTransformer(new ClassFileTransformer() {
+            @Override
+            public byte[] transform(
+                    Module module,
+                    ClassLoader loader,
+                    String className,
+                    Class<?> classBeingRedefined,
+                    ProtectionDomain protectionDomain,
+                    byte[] classfileBuffer
+            ) {
+                return transformer.apply(classBeingRedefined, classfileBuffer);
+            }
+        }, true);
+    }
+
+    void simulateExternalRedefinition(Class<?> type, byte[] bytes) {
+        this.bytecode.put(type, transform(type, bytes));
+    }
+
+    void markUnmodifiable(Class<?> type) {
+        this.unmodifiable.add(type);
+    }
+
     void failNextRedefinition() {
         this.failNextRedefinition = true;
+    }
+
+    void failNextTransformerRemoval() {
+        this.failNextTransformerRemoval = true;
     }
 
     int redefineCount() {
         return this.redefineCount;
     }
 
-    private byte[] transform(Class<?> type, byte[] bytes) {
-        if (this.transformer == null) {
-            throw new AssertionError("Runtime transformer was not installed");
+    int retransformCount() {
+        return this.retransformCount;
+    }
+
+    private byte[] transform(Class<?> type, byte[] source) {
+        byte[] current = source.clone();
+        for (TransformerRegistration registration : List.copyOf(this.transformers)) {
+            try {
+                byte[] transformed = registration.transformer.transform(
+                        type.getModule(),
+                        type.getClassLoader(),
+                        type.getName().replace('.', '/'),
+                        type,
+                        protectionDomain(type),
+                        current.clone()
+                );
+                if (transformed != null) {
+                    current = transformed.clone();
+                }
+            } catch (IllegalClassFormatException exception) {
+                throw new AssertionError(exception);
+            }
         }
-        try {
-            return this.transformer.transform(
-                    type.getModule(),
-                    type.getClassLoader(),
-                    type.getName().replace('.', '/'),
-                    type,
-                    protectionDomain(type),
-                    bytes.clone()
-            );
-        } catch (IllegalClassFormatException exception) {
-            throw new AssertionError(exception);
+        return current;
+    }
+
+    private void requireModifiable(Class<?> type) throws UnmodifiableClassException {
+        requireBytecode(type);
+        if (this.unmodifiable.contains(type)) {
+            throw new UnmodifiableClassException(type.getName());
         }
     }
 
@@ -127,5 +169,8 @@ final class FakeInstrumentationFacade implements InstrumentationFacade {
 
     private static ProtectionDomain protectionDomain(Class<?> type) {
         return type.getProtectionDomain();
+    }
+
+    private record TransformerRegistration(ClassFileTransformer transformer, boolean canRetransform) {
     }
 }

@@ -48,7 +48,11 @@ final class ClassSchemaValidator {
                     ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES
             );
         } catch (RuntimeException exception) {
-            throw new RuntimeClassPatchException("Could not parse " + label + " class bytecode", exception);
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.INCOMPATIBLE_SCHEMA,
+                    "Could not parse " + label + " class bytecode",
+                    exception
+            );
         }
         return visitor.schema();
     }
@@ -56,6 +60,7 @@ final class ClassSchemaValidator {
     private static void requireEqual(String part, Object current, Object replacement) {
         if (!Objects.equals(current, replacement)) {
             throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.INCOMPATIBLE_SCHEMA,
                     "Replacement changes " + part + ": current=" + current + ", replacement=" + replacement
             );
         }

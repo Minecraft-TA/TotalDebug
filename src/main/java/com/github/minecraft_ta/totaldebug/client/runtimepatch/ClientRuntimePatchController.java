@@ -10,31 +10,31 @@ import com.github.minecraft_ta.totaldebug.client.companion.message.runtimepatch.
 import com.github.minecraft_ta.totaldebug.runtime.agent.EmbeddedRuntimeAgent;
 import com.github.minecraft_ta.totaldebug.runtime.agent.RuntimeInstrumentationBridge;
 import com.github.minecraft_ta.totaldebug.runtime.agent.RuntimeInstrumentationCapabilities;
+import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassCaptureProvenance;
 import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassDescriptor;
+import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassFailureCode;
 import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassId;
+import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassPatchException;
 import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassPatchService;
 import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassPatchTransaction;
 import com.github.minecraft_ta.totaldebug.runtime.patch.RuntimeClassSnapshot;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
-/** Coordinates agent installation and serialized runtime class patch operations for the client JVM. */
+/** Coordinates agent installation and bounded runtime class operations for the client JVM. */
 public final class ClientRuntimePatchController implements AutoCloseable {
     private final CompanionAppClient companion;
     private final EmbeddedRuntimeAgent embeddedAgent;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "TotalDebug runtime class patches");
-        thread.setDaemon(true);
-        return thread;
-    });
-    private final Map<RuntimeClassId, RuntimeClassDescriptor> descriptors = new HashMap<>();
+    private final RuntimePatchRequestGate requestGate = new RuntimePatchRequestGate();
+    private final ThreadPoolExecutor worker = createWorker();
 
     private RuntimeClassPatchService patchService;
     private boolean closed;
@@ -49,10 +49,22 @@ public final class ClientRuntimePatchController implements AutoCloseable {
     }
 
     public void sessionStarted() {
-        submit(() -> {
-            boolean installed = ensurePatchServiceFromInstalledAgent();
+        long sessionEpoch;
+        synchronized (this) {
+            if (this.closed) {
+                return;
+            }
+            sessionEpoch = this.requestGate.beginSession();
+        }
+
+        submitLifecycle(sessionEpoch, () -> {
+            boolean installed = ensurePatchServiceFromInstalledAgent(sessionEpoch);
+            if (!this.requestGate.isCurrentSession(sessionEpoch)) {
+                return;
+            }
             this.companion.sendRuntimeAgentArtifact(new RuntimeAgentArtifactMessage(
                     RuntimeInstrumentationBridge.AGENT_PROTOCOL_VERSION,
+                    sessionEpoch,
                     ProcessHandle.current().pid(),
                     this.embeddedAgent.sha256(),
                     this.embeddedAgent.jarBytes(),
@@ -61,50 +73,92 @@ public final class ClientRuntimePatchController implements AutoCloseable {
         });
     }
 
+    public void sessionEnded() {
+        this.requestGate.endSession();
+        cancelQueuedCommands(this.worker);
+    }
+
     public void acceptAgentAttachResult(RuntimeAgentAttachResultMessage message) {
         Objects.requireNonNull(message, "message");
-        submit(() -> {
+        long sessionEpoch = message.sessionEpoch();
+        if (!this.requestGate.isCurrentSession(sessionEpoch)) {
+            TotalDebug.LOGGER.debug("Ignoring runtime agent result for expired session {}", sessionEpoch);
+            return;
+        }
+
+        submitLifecycle(sessionEpoch, () -> {
             if (!this.embeddedAgent.sha256().equals(message.sha256())) {
-                sendReady(false, false, false, "Companion returned a different runtime agent hash");
+                sendReady(sessionEpoch, false, false, false, "Companion returned a different runtime agent hash");
                 return;
             }
             if (!message.success()) {
-                sendReady(false, false, false, message.detail());
+                sendReady(sessionEpoch, false, false, false, message.detail());
                 return;
             }
 
             try {
                 RuntimeInstrumentationCapabilities capabilities = installPatchService();
                 sendReady(
+                        sessionEpoch,
                         true,
                         capabilities.redefineClasses(),
                         capabilities.retransformClasses(),
-                        "Runtime class patching is available"
+                        "Runtime class access is available"
                 );
             } catch (RuntimeException exception) {
                 TotalDebug.LOGGER.error("Companion attached the runtime agent, but its bridge is unavailable", exception);
-                sendReady(false, false, false, failureDetail(exception));
+                sendReady(sessionEpoch, false, false, false, failureDetail(exception));
             }
         });
     }
 
     public void acceptCommand(RuntimePatchCommandMessage message) {
         Objects.requireNonNull(message, "message");
-        submit(() -> execute(message));
+        RuntimePatchRequestGate.AdmissionResult result = this.requestGate.tryAcquire(
+                message.sessionEpoch(),
+                message.deadlineEpochMillis()
+        );
+        if (!result.accepted()) {
+            sendResult(failure(message, result.failureCode(), result.detail(), List.of()));
+            return;
+        }
+
+        RuntimePatchRequestGate.Admission admission = result.admission();
+        CommandTask commandTask = new CommandTask(admission, () -> execute(message, admission));
+        try {
+            RuntimeClassPatchException removedFailure = enqueueCommand(this.worker, commandTask);
+            if (removedFailure != null) {
+                sendResult(failure(
+                        message,
+                        removedFailure.code(),
+                        failureDetail(removedFailure),
+                        List.of()
+                ));
+            }
+        } catch (RejectedExecutionException exception) {
+            commandTask.cancel();
+            sendResult(failure(
+                    message,
+                    RuntimeClassFailureCode.BUSY,
+                    "Runtime class worker cannot accept another operation",
+                    List.of()
+            ));
+        }
     }
 
-    private boolean ensurePatchServiceFromInstalledAgent() {
+    private boolean ensurePatchServiceFromInstalledAgent(long sessionEpoch) {
         if (this.patchService != null) {
-            sendReady(true, true, true, "Runtime class patching is available");
+            sendReady(sessionEpoch, true, true, true, "Runtime class access is available");
             return true;
         }
         try {
             RuntimeInstrumentationCapabilities capabilities = installPatchService();
             sendReady(
+                    sessionEpoch,
                     true,
                     capabilities.redefineClasses(),
                     capabilities.retransformClasses(),
-                    "Runtime class patching is available"
+                    "Runtime class access is available"
             );
             return true;
         } catch (IllegalStateException ignored) {
@@ -120,42 +174,51 @@ public final class ClientRuntimePatchController implements AutoCloseable {
         return capabilities;
     }
 
-    private void execute(RuntimePatchCommandMessage message) {
+    private void execute(RuntimePatchCommandMessage message, RuntimePatchRequestGate.Admission admission) {
         try {
+            admission.requireCurrent();
             RuntimeClassPatchService service = this.patchService;
             if (service == null) {
-                throw new IllegalStateException("The runtime agent is not installed");
+                throw new RuntimeClassPatchException(
+                        RuntimeClassFailureCode.AGENT_UNAVAILABLE,
+                        "The runtime agent is not installed"
+                );
             }
             RuntimePatchResultMessage result = switch (message.operation()) {
-                case RuntimePatchCommandMessage.CAPTURE -> capture(service, message);
-                case RuntimePatchCommandMessage.APPLY -> apply(service, message);
-                case RuntimePatchCommandMessage.ROLLBACK -> rollback(service, message);
-                default -> throw new IllegalArgumentException("Unknown runtime patch operation " + message.operation());
+                case RuntimePatchCommandMessage.READ_CURRENT -> readCurrent(service, message, admission);
+                case RuntimePatchCommandMessage.APPLY -> apply(service, message, admission);
+                case RuntimePatchCommandMessage.ROLLBACK -> rollback(service, message, admission);
+                default -> throw new IllegalArgumentException(
+                        "Unknown runtime class operation " + message.operation()
+                );
             };
-            this.companion.sendRuntimePatchResult(result);
+            sendResult(result);
         } catch (RuntimeException exception) {
-            TotalDebug.LOGGER.warn("Runtime class patch request {} failed", message.requestId(), exception);
-            this.companion.sendRuntimePatchResult(failure(message, exception));
+            TotalDebug.LOGGER.warn("Runtime class request {} failed", message.requestId(), exception);
+            sendResult(failure(message, failureCode(exception), failureDetail(exception), List.of()));
         }
     }
 
-    private RuntimePatchResultMessage capture(
+    private RuntimePatchResultMessage readCurrent(
             RuntimeClassPatchService service,
-            RuntimePatchCommandMessage message
+            RuntimePatchCommandMessage message,
+            RuntimePatchRequestGate.Admission admission
     ) {
         RuntimeClassId classId;
         if (message.classId().isBlank()) {
             List<RuntimeClassDescriptor> matches = service.findLoadedClasses(message.binaryName());
             if (matches.isEmpty()) {
-                throw new IllegalArgumentException("No loaded class is named " + message.binaryName());
+                throw new RuntimeClassPatchException(
+                        RuntimeClassFailureCode.NOT_LOADED,
+                        "No loaded class is named " + message.binaryName()
+                );
             }
             if (matches.size() > 1) {
-                String choices = matches.stream()
-                        .map(descriptor -> descriptor.id().value() + " (" + loaderDisplay(descriptor) + ")")
-                        .reduce((left, right) -> left + ", " + right)
-                        .orElse("");
-                throw new IllegalArgumentException(
-                        "Multiple classloaders define " + message.binaryName() + "; retry with class_id: " + choices
+                return failure(
+                        message,
+                        RuntimeClassFailureCode.AMBIGUOUS_CLASSLOADER,
+                        "Multiple classloaders define " + message.binaryName(),
+                        matches
                 );
             }
             classId = matches.getFirst().id();
@@ -163,34 +226,36 @@ public final class ClientRuntimePatchController implements AutoCloseable {
             classId = parseClassId(message.classId());
         }
 
-        RuntimeClassSnapshot snapshot = service.capture(classId);
-        RuntimeClassDescriptor descriptor = snapshot.descriptor();
-        this.descriptors.put(descriptor.id(), descriptor);
+        RuntimeClassSnapshot snapshot = service.readCurrent(classId, admission::requireCurrent);
         return success(
                 message,
-                descriptor,
-                snapshot.sha256(),
+                snapshot,
+                0,
                 "",
                 "",
                 snapshot.bytecode(),
-                "Captured the currently executing class bytes"
+                "Read the current managed runtime class snapshot"
         );
     }
 
     private RuntimePatchResultMessage apply(
             RuntimeClassPatchService service,
-            RuntimePatchCommandMessage message
+            RuntimePatchCommandMessage message,
+            RuntimePatchRequestGate.Admission admission
     ) {
         RuntimeClassId classId = parseClassId(message.classId());
         RuntimeClassPatchTransaction transaction = service.replace(
                 classId,
+                message.expectedRevision(),
                 message.expectedHash(),
-                message.replacementBytes()
+                message.replacementBytes(),
+                admission::requireCurrent
         );
+        RuntimeClassSnapshot snapshot = service.readCurrent(classId);
         return success(
                 message,
-                this.descriptors.get(classId),
-                transaction.afterSha256(),
+                snapshot,
+                transaction.beforeRevision(),
                 transaction.beforeSha256(),
                 transaction.id().toString(),
                 new byte[0],
@@ -200,13 +265,18 @@ public final class ClientRuntimePatchController implements AutoCloseable {
 
     private RuntimePatchResultMessage rollback(
             RuntimeClassPatchService service,
-            RuntimePatchCommandMessage message
+            RuntimePatchCommandMessage message,
+            RuntimePatchRequestGate.Admission admission
     ) {
-        RuntimeClassPatchTransaction transaction = service.rollback(UUID.fromString(message.transactionId()));
+        RuntimeClassPatchTransaction transaction = service.rollback(
+                UUID.fromString(message.transactionId()),
+                admission::requireCurrent
+        );
+        RuntimeClassSnapshot snapshot = service.readCurrent(transaction.classId());
         return success(
                 message,
-                this.descriptors.get(transaction.classId()),
-                transaction.beforeSha256(),
+                snapshot,
+                transaction.afterRevision(),
                 transaction.afterSha256(),
                 transaction.id().toString(),
                 new byte[0],
@@ -215,47 +285,63 @@ public final class ClientRuntimePatchController implements AutoCloseable {
     }
 
     private static RuntimeClassId parseClassId(String value) {
-        return new RuntimeClassId(UUID.fromString(value));
+        try {
+            return new RuntimeClassId(UUID.fromString(value));
+        } catch (IllegalArgumentException exception) {
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.INVALID_REQUEST,
+                    "Invalid runtime class ID " + value,
+                    exception
+            );
+        }
     }
 
     private static RuntimePatchResultMessage success(
             RuntimePatchCommandMessage request,
-            RuntimeClassDescriptor descriptor,
-            String currentHash,
+            RuntimeClassSnapshot snapshot,
+            long previousRevision,
             String previousHash,
             String transactionId,
             byte[] classBytes,
             String detail
     ) {
-        String classId = descriptor == null ? request.classId() : descriptor.id().value().toString();
         return new RuntimePatchResultMessage(
                 request.requestId(),
                 request.operation(),
+                request.sessionEpoch(),
                 true,
+                RuntimeClassFailureCode.NONE,
                 detail,
-                classId,
-                descriptor == null ? "" : descriptor.binaryName(),
-                descriptor == null ? "" : loaderDisplay(descriptor),
-                descriptor == null ? "" : Objects.requireNonNullElse(descriptor.moduleName(), ""),
-                descriptor == null ? "" : Objects.requireNonNullElse(descriptor.codeSource(), ""),
-                currentHash,
+                snapshot.descriptor(),
+                List.of(),
+                snapshot.revision(),
+                previousRevision,
+                snapshot.provenance(),
+                snapshot.sha256(),
                 previousHash,
                 transactionId,
                 classBytes
         );
     }
 
-    private static RuntimePatchResultMessage failure(RuntimePatchCommandMessage request, RuntimeException exception) {
+    private static RuntimePatchResultMessage failure(
+            RuntimePatchCommandMessage request,
+            RuntimeClassFailureCode failureCode,
+            String detail,
+            List<RuntimeClassDescriptor> candidates
+    ) {
         return new RuntimePatchResultMessage(
                 request.requestId(),
                 request.operation(),
+                request.sessionEpoch(),
                 false,
-                failureDetail(exception),
-                request.classId(),
-                request.binaryName(),
-                "",
-                "",
-                "",
+                failureCode,
+                detail,
+                null,
+                candidates,
+                0,
+                0,
+                RuntimeClassCaptureProvenance.NONE,
                 "",
                 "",
                 request.transactionId(),
@@ -263,8 +349,14 @@ public final class ClientRuntimePatchController implements AutoCloseable {
         );
     }
 
-    private static String loaderDisplay(RuntimeClassDescriptor descriptor) {
-        return descriptor.classLoaderName() + "@" + Integer.toHexString(descriptor.classLoaderIdentityHash());
+    private static RuntimeClassFailureCode failureCode(Throwable failure) {
+        if (failure instanceof RuntimeClassPatchException patchException) {
+            return patchException.code();
+        }
+        if (failure instanceof IllegalArgumentException) {
+            return RuntimeClassFailureCode.INVALID_REQUEST;
+        }
+        return RuntimeClassFailureCode.INTERNAL_FAILURE;
     }
 
     private static String failureDetail(Throwable failure) {
@@ -272,9 +364,20 @@ public final class ClientRuntimePatchController implements AutoCloseable {
         return detail == null || detail.isBlank() ? failure.getClass().getSimpleName() : detail;
     }
 
-    private void sendReady(boolean available, boolean redefine, boolean retransform, String detail) {
+    private void sendReady(
+            long sessionEpoch,
+            boolean available,
+            boolean redefine,
+            boolean retransform,
+            String detail
+    ) {
+        if (!this.requestGate.isCurrentSession(sessionEpoch)) {
+            return;
+        }
         this.companion.sendRuntimePatchReady(new RuntimePatchReadyMessage(
+                sessionEpoch,
                 available,
+                available && retransform,
                 this.embeddedAgent.sha256(),
                 redefine,
                 retransform,
@@ -282,12 +385,120 @@ public final class ClientRuntimePatchController implements AutoCloseable {
         ));
     }
 
-    private void submit(Runnable operation) {
-        synchronized (this) {
-            if (this.closed) {
+    private void sendResult(RuntimePatchResultMessage result) {
+        try {
+            this.companion.sendRuntimePatchResult(result);
+        } catch (IllegalStateException exception) {
+            TotalDebug.LOGGER.debug("Runtime class result could not be delivered", exception);
+        }
+    }
+
+    private void submitLifecycle(long sessionEpoch, Runnable operation) {
+        try {
+            this.worker.execute(() -> {
+                if (this.requestGate.isCurrentSession(sessionEpoch)) {
+                    operation.run();
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            if (this.requestGate.isCurrentSession(sessionEpoch)) {
+                this.requestGate.endSession();
+            }
+            TotalDebug.LOGGER.error("Runtime class lifecycle worker is full", exception);
+        }
+    }
+
+    static ThreadPoolExecutor createWorker() {
+        return new ThreadPoolExecutor(
+                1,
+                1,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(1),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "TotalDebug runtime class operations");
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+    }
+
+    static void cancelQueuedCommands(ThreadPoolExecutor worker) {
+        for (Runnable queued : worker.getQueue()) {
+            if (queued instanceof CommandTask commandTask && worker.remove(queued)) {
+                commandTask.cancel();
+            }
+        }
+    }
+
+    static RuntimeClassPatchException enqueueCommand(
+            ThreadPoolExecutor worker,
+            CommandTask commandTask
+    ) {
+        return enqueueCommand(worker, commandTask, () -> { });
+    }
+
+    static RuntimeClassPatchException enqueueCommand(
+            ThreadPoolExecutor worker,
+            CommandTask commandTask,
+            Runnable afterEnqueue
+    ) {
+        worker.execute(commandTask);
+        afterEnqueue.run();
+        try {
+            commandTask.admission.requireCurrent();
+            return null;
+        } catch (RuntimeClassPatchException exception) {
+            if (worker.remove(commandTask)) {
+                commandTask.cancel();
+            }
+            return commandTask.state() == CommandTask.State.CANCELED ? exception : null;
+        }
+    }
+
+    static final class CommandTask implements Runnable {
+        private final RuntimePatchRequestGate.Admission admission;
+        private final Runnable operation;
+        private final AtomicReference<State> state = new AtomicReference<>(State.QUEUED);
+
+        CommandTask(
+                RuntimePatchRequestGate.Admission admission,
+                Runnable operation
+        ) {
+            this.admission = admission;
+            this.operation = operation;
+        }
+
+        @Override
+        public void run() {
+            if (!this.state.compareAndSet(State.QUEUED, State.RUNNING)) {
                 return;
             }
-            this.worker.execute(operation);
+            try (this.admission) {
+                this.operation.run();
+            } finally {
+                this.state.set(State.COMPLETED);
+            }
+        }
+
+        private boolean cancel() {
+            if (!this.state.compareAndSet(State.QUEUED, State.CANCELED)) {
+                return false;
+            }
+            this.admission.close();
+            return true;
+        }
+
+        State state() {
+            return this.state.get();
+        }
+
+        enum State {
+            QUEUED,
+            RUNNING,
+            CANCELED,
+            COMPLETED
         }
     }
 
@@ -299,6 +510,7 @@ public final class ClientRuntimePatchController implements AutoCloseable {
                 return;
             }
             this.closed = true;
+            this.requestGate.endSession();
             service = this.patchService;
             this.patchService = null;
             this.worker.shutdownNow();

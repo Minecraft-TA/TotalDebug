@@ -17,6 +17,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+/**
+ * Reads and replaces loaded class definitions through a transformer kept at the tail of the
+ * currently registered Java retransformation-capable transformer chain.
+ *
+ * <p>The JVM does not expose native transformers or a lock for concurrent transformer registration.
+ * TotalDebug therefore supports the ordering it can establish: Java transformers registered before
+ * an operation. Failure to move the observer to that tail aborts the operation before retransformation
+ * or redefinition.</p>
+ */
 public final class RuntimeClassPatchService implements AutoCloseable {
     private static final String BOOTSTRAP_CLASS_LOADER = "<bootstrap>";
 
@@ -26,6 +35,8 @@ public final class RuntimeClassPatchService implements AutoCloseable {
     private final Map<RuntimeClassId, Class<?>> classesById = new HashMap<>();
     private final Map<Class<?>, ManagedClass> managedClasses = new IdentityHashMap<>();
     private final Map<UUID, MutableTransaction> transactions = new HashMap<>();
+    private long revision;
+    private boolean observerInstalled;
     private boolean closed;
 
     public RuntimeClassPatchService(Instrumentation instrumentation) {
@@ -42,6 +53,7 @@ public final class RuntimeClassPatchService implements AutoCloseable {
         }
         this.observer = new RuntimeBytecodeObserver(this::markUnexpectedTransformation);
         instrumentation.addTransformer(this.observer, true);
+        this.observerInstalled = true;
     }
 
     public synchronized List<RuntimeClassDescriptor> findLoadedClasses(String binaryName) {
@@ -59,22 +71,36 @@ public final class RuntimeClassPatchService implements AutoCloseable {
         return List.copyOf(matches);
     }
 
-    public synchronized RuntimeClassSnapshot capture(RuntimeClassId classId) {
+    public synchronized RuntimeClassSnapshot readCurrent(RuntimeClassId classId) {
+        return readCurrent(classId, RuntimeClassMutationGuard.ALLOW);
+    }
+
+    public synchronized RuntimeClassSnapshot readCurrent(
+            RuntimeClassId classId,
+            RuntimeClassMutationGuard mutationGuard
+    ) {
         requireOpen();
         Class<?> type = requireClass(classId);
         requireModifiable(type);
+        Objects.requireNonNull(mutationGuard, "mutationGuard");
 
         ManagedClass existing = this.managedClasses.get(type);
+        if (existing != null && !existing.dirty) {
+            return snapshot(type, existing);
+        }
         if (existing != null && existing.latestTransactionId != null) {
             throw new RuntimeClassPatchException(
-                    "Cannot recapture " + type.getName() + " while transaction "
+                    RuntimeClassFailureCode.EXTERNAL_MODIFICATION,
+                    "Cannot refresh " + type.getName() + " after an external transformation while transaction "
                             + existing.latestTransactionId + " is applied"
             );
         }
 
+        moveObserverToJavaTransformerTail();
         this.observer.beginCapture(type);
         byte[] captured;
         try {
+            mutationGuard.requireAllowed();
             this.instrumentation.retransformClasses(type);
             captured = this.observer.finishCapture(type);
         } catch (Throwable throwable) {
@@ -82,22 +108,50 @@ public final class RuntimeClassPatchService implements AutoCloseable {
             throw operationFailure("capture", type, throwable);
         }
 
-        ManagedClass managed = new ManagedClass(captured, sha256(captured));
+        ManagedClass managed = new ManagedClass(
+                captured,
+                sha256(captured),
+                nextRevision(),
+                RuntimeClassCaptureProvenance.RETRANSFORMED_AT_JAVA_TRANSFORMER_TAIL
+        );
         this.managedClasses.put(type, managed);
         return snapshot(type, managed);
     }
 
+    /** Kept as a source-compatible name for callers that still describe the first read as capture. */
+    public synchronized RuntimeClassSnapshot capture(RuntimeClassId classId) {
+        return readCurrent(classId);
+    }
+
     public synchronized RuntimeClassPatchTransaction replace(
             RuntimeClassId classId,
+            long expectedCurrentRevision,
             String expectedCurrentSha256,
             byte[] replacementBytecode
+    ) {
+        return replace(
+                classId,
+                expectedCurrentRevision,
+                expectedCurrentSha256,
+                replacementBytecode,
+                RuntimeClassMutationGuard.ALLOW
+        );
+    }
+
+    public synchronized RuntimeClassPatchTransaction replace(
+            RuntimeClassId classId,
+            long expectedCurrentRevision,
+            String expectedCurrentSha256,
+            byte[] replacementBytecode,
+            RuntimeClassMutationGuard mutationGuard
     ) {
         requireOpen();
         Class<?> type = requireClass(classId);
         requireModifiable(type);
         ManagedClass managed = requireManaged(type);
         requireClean(type, managed);
-        requireExpectedHash(type, managed, expectedCurrentSha256);
+        requireExpectedRevisionAndHash(type, managed, expectedCurrentRevision, expectedCurrentSha256);
+        Objects.requireNonNull(mutationGuard, "mutationGuard");
 
         byte[] replacement = Objects.requireNonNull(replacementBytecode, "replacementBytecode").clone();
         ClassSchemaValidator.requireCompatible(managed.bytecode, replacement);
@@ -105,7 +159,9 @@ public final class RuntimeClassPatchService implements AutoCloseable {
         String replacementSha256 = sha256(replacement);
         byte[] beforeBytecode = managed.bytecode.clone();
         String beforeSha256 = managed.sha256;
-        redefine(type, replacement, "replace");
+        long beforeRevision = managed.revision;
+        redefine(type, replacement, "replace", mutationGuard);
+        long afterRevision = nextRevision();
 
         if (managed.latestTransactionId != null) {
             MutableTransaction previous = this.transactions.get(managed.latestTransactionId);
@@ -119,6 +175,8 @@ public final class RuntimeClassPatchService implements AutoCloseable {
                 classId,
                 beforeSha256,
                 replacementSha256,
+                beforeRevision,
+                afterRevision,
                 beforeBytecode,
                 replacement,
                 Instant.now(),
@@ -127,20 +185,35 @@ public final class RuntimeClassPatchService implements AutoCloseable {
         this.transactions.put(transaction.id, transaction);
         managed.bytecode = replacement;
         managed.sha256 = replacementSha256;
+        managed.revision = afterRevision;
+        managed.provenance = RuntimeClassCaptureProvenance.TOTALDEBUG_REDEFINED;
+        managed.dirty = false;
         managed.latestTransactionId = transaction.id;
         return transaction.snapshot();
     }
 
     public synchronized RuntimeClassPatchTransaction rollback(UUID transactionId) {
+        return rollback(transactionId, RuntimeClassMutationGuard.ALLOW);
+    }
+
+    public synchronized RuntimeClassPatchTransaction rollback(
+            UUID transactionId,
+            RuntimeClassMutationGuard mutationGuard
+    ) {
         requireOpen();
+        Objects.requireNonNull(mutationGuard, "mutationGuard");
         MutableTransaction transaction = this.transactions.get(
                 Objects.requireNonNull(transactionId, "transactionId")
         );
         if (transaction == null) {
-            throw new RuntimeClassPatchException("Unknown runtime class patch transaction " + transactionId);
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.TRANSACTION_CONFLICT,
+                    "Unknown runtime class patch transaction " + transactionId
+            );
         }
         if (transaction.state != RuntimeClassPatchTransaction.State.APPLIED) {
             throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.TRANSACTION_CONFLICT,
                     "Transaction " + transactionId + " is " + transaction.state + " and cannot be rolled back"
             );
         }
@@ -150,21 +223,26 @@ public final class RuntimeClassPatchService implements AutoCloseable {
         requireClean(type, managed);
         if (!transactionId.equals(managed.latestTransactionId)) {
             throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.TRANSACTION_CONFLICT,
                     "Transaction " + transactionId + " is not the latest applied transaction for " + type.getName()
             );
         }
         if (!transaction.afterSha256.equals(managed.sha256)) {
             throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.STALE_REVISION_OR_HASH,
                     "Cannot roll back " + transactionId + ": managed class hash is " + managed.sha256
                             + ", expected " + transaction.afterSha256
             );
         }
 
         ClassSchemaValidator.requireCompatible(managed.bytecode, transaction.beforeBytecode);
-        redefine(type, transaction.beforeBytecode, "rollback");
+        redefine(type, transaction.beforeBytecode, "rollback", mutationGuard);
 
         managed.bytecode = transaction.beforeBytecode.clone();
         managed.sha256 = transaction.beforeSha256;
+        managed.revision = nextRevision();
+        managed.provenance = RuntimeClassCaptureProvenance.TOTALDEBUG_ROLLED_BACK;
+        managed.dirty = false;
         managed.latestTransactionId = null;
         transaction.state = RuntimeClassPatchTransaction.State.ROLLED_BACK;
         return transaction.snapshot();
@@ -177,12 +255,22 @@ public final class RuntimeClassPatchService implements AutoCloseable {
         }
         this.closed = true;
         this.observer.close();
-        this.instrumentation.removeTransformer(this.observer);
+        if (this.observerInstalled) {
+            this.instrumentation.removeTransformer(this.observer);
+            this.observerInstalled = false;
+        }
     }
 
-    private void redefine(Class<?> type, byte[] replacement, String operation) {
+    private void redefine(
+            Class<?> type,
+            byte[] replacement,
+            String operation,
+            RuntimeClassMutationGuard mutationGuard
+    ) {
+        moveObserverToJavaTransformerTail();
         this.observer.beginRedefinition(type, replacement);
         try {
+            mutationGuard.requireAllowed();
             this.instrumentation.redefineClasses(new ClassDefinition(type, replacement));
             this.observer.finishRedefinition(type);
         } catch (Throwable throwable) {
@@ -211,13 +299,22 @@ public final class RuntimeClassPatchService implements AutoCloseable {
     }
 
     private RuntimeClassSnapshot snapshot(Class<?> type, ManagedClass managed) {
-        return new RuntimeClassSnapshot(descriptor(type), managed.bytecode, managed.sha256);
+        return new RuntimeClassSnapshot(
+                descriptor(type),
+                managed.bytecode,
+                managed.sha256,
+                managed.revision,
+                managed.provenance
+        );
     }
 
     private Class<?> requireClass(RuntimeClassId classId) {
         Class<?> type = this.classesById.get(Objects.requireNonNull(classId, "classId"));
         if (type == null) {
-            throw new RuntimeClassPatchException("Unknown runtime class ID " + classId.value());
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.NOT_LOADED,
+                    "Unknown or unloaded runtime class ID " + classId.value()
+            );
         }
         return type;
     }
@@ -225,37 +322,79 @@ public final class RuntimeClassPatchService implements AutoCloseable {
     private ManagedClass requireManaged(Class<?> type) {
         ManagedClass managed = this.managedClasses.get(type);
         if (managed == null) {
-            throw new RuntimeClassPatchException(type.getName() + " must be captured before it can be replaced");
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.STALE_REVISION_OR_HASH,
+                    type.getName() + " must be read before it can be replaced"
+            );
         }
         return managed;
     }
 
     private void requireModifiable(Class<?> type) {
         if (!this.instrumentation.isModifiableClass(type)) {
-            throw new RuntimeClassPatchException(type.getName() + " is not modifiable in this JVM");
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.UNMODIFIABLE,
+                    type.getName() + " is not modifiable in this JVM"
+            );
         }
     }
 
     private static void requireClean(Class<?> type, ManagedClass managed) {
         if (managed.dirty) {
             throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.EXTERNAL_MODIFICATION,
                     type.getName() + " changed outside TotalDebug and must be recaptured"
             );
         }
     }
 
-    private static void requireExpectedHash(
+    private static void requireExpectedRevisionAndHash(
             Class<?> type,
             ManagedClass managed,
+            long expectedCurrentRevision,
             String expectedCurrentSha256
     ) {
         Objects.requireNonNull(expectedCurrentSha256, "expectedCurrentSha256");
-        if (!managed.sha256.equalsIgnoreCase(expectedCurrentSha256)) {
+        if (managed.revision != expectedCurrentRevision
+                || !managed.sha256.equalsIgnoreCase(expectedCurrentSha256)) {
             throw new RuntimeClassPatchException(
-                    "Stale replacement for " + type.getName() + ": managed class hash is " + managed.sha256
-                            + ", expected " + expectedCurrentSha256
+                    RuntimeClassFailureCode.STALE_REVISION_OR_HASH,
+                    "Stale replacement for " + type.getName() + ": managed revision/hash is "
+                            + managed.revision + "/" + managed.sha256 + ", expected "
+                            + expectedCurrentRevision + "/" + expectedCurrentSha256
             );
         }
+    }
+
+    private void moveObserverToJavaTransformerTail() {
+        if (!this.observerInstalled || !this.instrumentation.removeTransformer(this.observer)) {
+            this.observerInstalled = false;
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.INTERNAL_FAILURE,
+                    "Could not move the TotalDebug bytecode observer to the Java transformer tail"
+            );
+        }
+        this.observerInstalled = false;
+        try {
+            this.instrumentation.addTransformer(this.observer, true);
+            this.observerInstalled = true;
+        } catch (RuntimeException exception) {
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.INTERNAL_FAILURE,
+                    "Could not restore the TotalDebug bytecode observer at the Java transformer tail",
+                    exception
+            );
+        }
+    }
+
+    private long nextRevision() {
+        if (this.revision == Long.MAX_VALUE) {
+            throw new RuntimeClassPatchException(
+                    RuntimeClassFailureCode.INTERNAL_FAILURE,
+                    "Runtime class revision counter is exhausted"
+            );
+        }
+        return ++this.revision;
     }
 
     private synchronized void markUnexpectedTransformation(Class<?> type) {
@@ -300,6 +439,7 @@ public final class RuntimeClassPatchService implements AutoCloseable {
             return patchException;
         }
         return new RuntimeClassPatchException(
+                RuntimeClassFailureCode.INTERNAL_FAILURE,
                 "Could not " + operation + " runtime class " + type.getName(),
                 throwable
         );
@@ -308,12 +448,21 @@ public final class RuntimeClassPatchService implements AutoCloseable {
     private static final class ManagedClass {
         private byte[] bytecode;
         private String sha256;
+        private long revision;
+        private RuntimeClassCaptureProvenance provenance;
         private UUID latestTransactionId;
         private boolean dirty;
 
-        private ManagedClass(byte[] bytecode, String sha256) {
+        private ManagedClass(
+                byte[] bytecode,
+                String sha256,
+                long revision,
+                RuntimeClassCaptureProvenance provenance
+        ) {
             this.bytecode = bytecode.clone();
             this.sha256 = sha256;
+            this.revision = revision;
+            this.provenance = provenance;
         }
     }
 
@@ -322,6 +471,8 @@ public final class RuntimeClassPatchService implements AutoCloseable {
         private final RuntimeClassId classId;
         private final String beforeSha256;
         private final String afterSha256;
+        private final long beforeRevision;
+        private final long afterRevision;
         private final byte[] beforeBytecode;
         private final byte[] afterBytecode;
         private final Instant createdAt;
@@ -332,6 +483,8 @@ public final class RuntimeClassPatchService implements AutoCloseable {
                 RuntimeClassId classId,
                 String beforeSha256,
                 String afterSha256,
+                long beforeRevision,
+                long afterRevision,
                 byte[] beforeBytecode,
                 byte[] afterBytecode,
                 Instant createdAt,
@@ -341,6 +494,8 @@ public final class RuntimeClassPatchService implements AutoCloseable {
             this.classId = classId;
             this.beforeSha256 = beforeSha256;
             this.afterSha256 = afterSha256;
+            this.beforeRevision = beforeRevision;
+            this.afterRevision = afterRevision;
             this.beforeBytecode = beforeBytecode.clone();
             this.afterBytecode = afterBytecode.clone();
             this.createdAt = createdAt;
@@ -353,6 +508,8 @@ public final class RuntimeClassPatchService implements AutoCloseable {
                     this.classId,
                     this.beforeSha256,
                     this.afterSha256,
+                    this.beforeRevision,
+                    this.afterRevision,
                     this.beforeBytecode,
                     this.afterBytecode,
                     this.createdAt,
@@ -408,6 +565,7 @@ public final class RuntimeClassPatchService implements AutoCloseable {
             this.operation = null;
             if (completed.observed == null) {
                 throw new RuntimeClassPatchException(
+                        RuntimeClassFailureCode.INTERNAL_FAILURE,
                         "The runtime bytecode transformer did not observe capture of " + type.getName()
                 );
             }
@@ -423,6 +581,7 @@ public final class RuntimeClassPatchService implements AutoCloseable {
             this.operation = null;
             if (completed.observed == null) {
                 throw new RuntimeClassPatchException(
+                        RuntimeClassFailureCode.INTERNAL_FAILURE,
                         "The runtime bytecode transformer did not observe redefinition of " + type.getName()
                 );
             }

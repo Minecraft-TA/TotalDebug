@@ -55,7 +55,10 @@ public final class TotalDebugClient {
         companionApp.setRuntimePatchSessionHandler(this.runtimePatches::sessionStarted);
         companionApp.setRuntimeAgentAttachResultHandler(this.runtimePatches::acceptAgentAttachResult);
         companionApp.setRuntimePatchCommandHandler(this.runtimePatches::acceptCommand);
-        companionApp.setSessionClosedHandler(this.scripts::close);
+        companionApp.setSessionClosedHandler(() -> {
+            this.runtimePatches.sessionEnded();
+            this.scripts.close();
+        });
     }
 
     public static synchronized void initialize(Minecraft minecraft) {

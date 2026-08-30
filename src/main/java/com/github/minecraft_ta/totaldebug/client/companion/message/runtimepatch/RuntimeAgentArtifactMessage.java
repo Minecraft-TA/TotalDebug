@@ -10,6 +10,7 @@ public final class RuntimeAgentArtifactMessage extends AbstractMessageOutgoing {
     public static final int MAX_AGENT_BYTES = 1_048_576;
 
     private final int protocolVersion;
+    private final long sessionEpoch;
     private final long processId;
     private final String sha256;
     private final byte[] agentJar;
@@ -17,6 +18,7 @@ public final class RuntimeAgentArtifactMessage extends AbstractMessageOutgoing {
 
     public RuntimeAgentArtifactMessage(
             int protocolVersion,
+            long sessionEpoch,
             long processId,
             String sha256,
             byte[] agentJar,
@@ -24,6 +26,9 @@ public final class RuntimeAgentArtifactMessage extends AbstractMessageOutgoing {
     ) {
         if (protocolVersion < 1) {
             throw new IllegalArgumentException("Agent protocol version must be positive");
+        }
+        if (sessionEpoch < 1) {
+            throw new IllegalArgumentException("Runtime patch session epoch must be positive");
         }
         if (processId < 1) {
             throw new IllegalArgumentException("Runtime patch process id must be positive");
@@ -36,6 +41,7 @@ public final class RuntimeAgentArtifactMessage extends AbstractMessageOutgoing {
             throw new IllegalArgumentException("Agent JAR size must be between 1 and " + MAX_AGENT_BYTES);
         }
         this.protocolVersion = protocolVersion;
+        this.sessionEpoch = sessionEpoch;
         this.processId = processId;
         this.sha256 = sha256;
         this.agentJar = Arrays.copyOf(agentJar, agentJar.length);
@@ -45,6 +51,7 @@ public final class RuntimeAgentArtifactMessage extends AbstractMessageOutgoing {
     @Override
     public void write(ByteBufferOutputStream messageStream) {
         messageStream.writeInt(this.protocolVersion);
+        messageStream.writeLong(this.sessionEpoch);
         messageStream.writeLong(this.processId);
         messageStream.writeString(this.sha256);
         messageStream.writeInt(this.agentJar.length);

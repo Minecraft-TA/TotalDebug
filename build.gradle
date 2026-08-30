@@ -255,6 +255,7 @@ if (developmentCompanionJar != null) {
 
 tasks.named('test', Test).configure {
     useJUnitPlatform()
+    systemProperty 'totaldebug.testRuntimeClasspath', sourceSets.test.runtimeClasspath.asPath
 }
 
 tasks.withType(JavaCompile).configureEach {
