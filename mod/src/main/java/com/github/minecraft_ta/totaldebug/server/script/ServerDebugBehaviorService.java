@@ -26,12 +26,15 @@ public final class ServerDebugBehaviorService {
     public DebugBehaviorResult handle(ServerPlayer player, DebugBehaviorRequest request) {
         DebugBehaviorSavedData.requireServerThread(player.serverLevel());
         String rejection = rejectionReason(player);
-        if (!rejection.isEmpty()) return new DebugBehaviorResult(request.requestId(), false, rejection, "");
+        if (!rejection.isEmpty()) return new DebugBehaviorResult(request.requestId(), false, rejection, "", null);
         String identity = "";
+        java.util.UUID worldSession = null;
         try {
             var data = DebugBehaviorSavedData.get(player.serverLevel());
             data.requireAvailable();
             identity = data.runtimeIdentity();
+            worldSession = data.worldSessionId();
+            if (request.action() != DebugBehaviorRequest.Action.PREPARE) data.requireWorldSession(request.worldSessionId());
             String message = switch (request.action()) {
                 case PREPARE -> data.behavior(request.definitionId()) == null
                         ? data.failure(request.definitionId()) : "Behavior is installed. Apply replaces it for every linked object.";
@@ -62,12 +65,12 @@ public final class ServerDebugBehaviorService {
                     yield "Bound the targeted debug block to " + data.definition(request.definitionId()).name() + ".";
                 }
             };
-            return new DebugBehaviorResult(request.requestId(), true, message, identity);
+            return new DebugBehaviorResult(request.requestId(), true, message, identity, worldSession);
         } catch (Exception | LinkageError exception) {
             String message = exception.getMessage();
             if (message != null && message.length() > 8000) message = message.substring(0, 8000);
             return new DebugBehaviorResult(request.requestId(), false,
-                    message == null ? exception.getClass().getSimpleName() : message, identity);
+                    message == null ? exception.getClass().getSimpleName() : message, identity, worldSession);
         }
     }
 

@@ -26,11 +26,13 @@ public final class DebugBehaviorSavedData extends SavedData {
     private static final int MAX_DEFINITIONS = 256;
     private static final long MAX_SAVED_BYTES = 32L * 1024 * 1024;
     private final String runtimeIdentity;
+    private final UUID worldSessionId = UUID.randomUUID();
     private final Loader loader;
     private final BooleanSupplier enabled;
     private final Map<UUID, DebugBehaviorDefinition> definitions = new LinkedHashMap<>();
     private final Map<UUID, InstalledBehavior> installed = new LinkedHashMap<>();
     private final Map<UUID, String> failures = new LinkedHashMap<>();
+    private final Map<UUID, String> callbackFailures = new LinkedHashMap<>();
     private final ListTag unreadable = new ListTag();
     private CompoundTag unsupported;
     private String unavailable;
@@ -80,6 +82,14 @@ public final class DebugBehaviorSavedData extends SavedData {
 
     public String runtimeIdentity() { return this.runtimeIdentity; }
 
+    public UUID worldSessionId() { return this.worldSessionId; }
+
+    public void requireWorldSession(UUID expectedSession) {
+        if (!this.worldSessionId.equals(expectedSession)) {
+            throw new IllegalArgumentException("The server world changed after this operation began. Select the intended world and try again.");
+        }
+    }
+
     public InstalledBehavior behavior(UUID id) { return this.enabled.getAsBoolean() ? this.installed.get(id) : null; }
 
     public DebugBehaviorDefinition definition(UUID id) { return this.definitions.get(id); }
@@ -111,6 +121,7 @@ public final class DebugBehaviorSavedData extends SavedData {
         this.definitions.put(definition.id(), definition);
         this.installed.put(definition.id(), candidate);
         this.failures.remove(definition.id());
+        this.callbackFailures.remove(definition.id());
         setDirty();
     }
 
@@ -118,6 +129,7 @@ public final class DebugBehaviorSavedData extends SavedData {
         if (this.installed.remove(id) != null) {
             String reason = "Behavior callback failed. Correct the script and Apply again: " + describe(exception);
             this.failures.put(id, reason);
+            this.callbackFailures.put(id, reason);
             setDirty();
             TotalDebug.LOGGER.error("Disabled debug behavior {}: {}", id, reason, exception);
         }
@@ -142,6 +154,7 @@ public final class DebugBehaviorSavedData extends SavedData {
                 TotalDebug.LOGGER.error("Cannot read saved debug behavior entry {}. Preserving its data: {}", index, describe(exception));
                 continue;
             }
+            if (tag.contains("disabled", Tag.TAG_STRING)) this.callbackFailures.put(definition.id(), tag.getString("disabled"));
             try {
                 requireCompatible(definition);
                 if (!this.enabled.getAsBoolean()) throw new IllegalStateException("Server-side scripts are disabled by the server configuration");
@@ -176,7 +189,7 @@ public final class DebugBehaviorSavedData extends SavedData {
         ListTag entries = new ListTag();
         this.definitions.forEach((id, definition) -> {
             CompoundTag tag = writeDefinition(definition);
-            if (this.failures.containsKey(id)) tag.putString("disabled", this.failures.get(id));
+            if (this.callbackFailures.containsKey(id)) tag.putString("disabled", this.callbackFailures.get(id));
             entries.add(tag);
         });
         this.unreadable.forEach(tag -> entries.add(tag.copy()));

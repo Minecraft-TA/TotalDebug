@@ -22,6 +22,8 @@ Evaluate Everywhere supports expressions and compiled Java statement bodies. The
 
 Scripts and evaluation execute in the target process. They can mutate game state, and an exception does not undo earlier mutations. Stop requests cooperative cancellation; code that ignores interruption remains running until it returns. Closing a result panel or disconnecting does not prove that target code stopped.
 
+For persistent item and block scripts, see [programmable debug behaviors](DEBUG_BEHAVIORS.md). These use explicit Apply and belong to the world across Companion disconnects and Minecraft restarts.
+
 ## Debugger
 
 Debugger attachment requires a reachable JDWP listener on the Minecraft client JVM. The integrated server shares that JVM; a separate dedicated server is not a Companion debugger target.

@@ -4,9 +4,15 @@ Create a script in Companion and choose **Debug item behavior** or **Debug block
 
 Join a world, edit the Java source, then press **Apply**. Companion compiles the source and asks the server to install its class bundle. A successful Apply replaces the definition for every linked object. A compiler error or rejected installation leaves the previous definition running. Autosaving source does not install it.
 
+The current authoring workflow supports the integrated server. Dedicated-server authoring requires that server's class sources in Companion; source transfer is not implemented. The native objects and world persistence run on the logical server.
+
+Server scripts are disabled by default. The world's `serverconfig/total_debug-server.toml` uses `[scripts] enableScripts = true` to enable them. The existing `enableScriptsOnlyForOp` setting controls who may Apply and Bind.
+
 Use `/give @s total_debug:debug_item` or `/give @s total_debug:debug_block` to obtain an object. Both item types are nonstackable. Hold the object in the main hand, select its behavior in Companion, and press **Bind held**. Each stack can refer to a different definition. For block behavior, either bind the block item before placing it or look at a placed Debug Block and use **Bind targeted block**. The server checks reach and resolves the target itself.
 
 Binding selects the last successfully applied definition. Binding again starts that object's state empty. Replacing a definition through Apply keeps each linked object's state.
+
+Apply and Bind are tied to the server world that accepted the operation. Switching worlds during compilation rejects the installation. The game client also checks that the compiled bundle came from its current runtime inventory.
 
 ## Native hooks
 
@@ -46,6 +52,6 @@ World load restores compatible code once. Runtime identity includes the ordered 
 
 A callback exception disables its shared definition, reports the failure in the game log, and preserves the saved source and object state. Open that definition and Apply a corrected version to resume. Earlier world mutations from the callback are not rolled back. Server script configuration and operator restrictions govern Apply and Bind; disabling server scripts also prevents installed callbacks and saved class initialization.
 
-Apply requests are limited to 4 MiB. A world stores at most 256 definitions and 32 MiB of source and compiled bundles. Failed or interrupted transfers report a failure. If an acknowledgement is lost after installation, the editor cannot confirm the outcome; applying again replaces the same definition UUID.
+Apply requests are limited to 4 MiB. The shared compiler limits generated classes to 1 MiB. A world stores at most 256 definitions and 32 MiB of source and compiled bundles. Failed or interrupted transfers report a failure. If an acknowledgement is lost after installation, the editor cannot confirm the outcome; applying again replaces the same definition UUID.
 
 Textures currently use fixed registered models. Texture replacement is a separate follow-up; behavior scripts do not register arbitrary new item or block types.

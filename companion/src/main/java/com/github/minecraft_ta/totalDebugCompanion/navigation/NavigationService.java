@@ -9,6 +9,8 @@ import com.github.minecraft_ta.totalDebugCompanion.model.LiteralUsagesView;
 import com.github.minecraft_ta.totalDebugCompanion.model.IEditorPanel;
 import com.github.minecraft_ta.totalDebugCompanion.model.ResourceView;
 import com.github.minecraft_ta.totalDebugCompanion.model.ScriptView;
+import com.github.minecraft_ta.totalDebugCompanion.model.BehaviorView;
+import com.github.minecraft_ta.totalDebugCompanion.behavior.BehaviorDocument;
 import com.github.minecraft_ta.totalDebugCompanion.model.UsagesView;
 import com.github.minecraft_ta.totalDebugCompanion.resource.ArchiveEntrySource;
 import com.github.minecraft_ta.totalDebugCompanion.resource.ContentSource;
@@ -371,6 +373,19 @@ public final class NavigationService {
             return CompletableFuture.failedFuture(new IllegalArgumentException("File does not exist: " + path));
         }
         String fileName = path.getFileName().toString();
+        if (fileName.endsWith(BehaviorDocument.FILE_EXTENSION)) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return BehaviorDocument.read(path);
+                } catch (java.io.IOException exception) {
+                    throw new java.util.concurrent.CompletionException(exception);
+                }
+            }).thenCompose(document -> onEdt(() -> this.tabs.focusOrCreateIfAbsent(
+                    BehaviorView.class,
+                    view -> view.getPath().equals(path),
+                    () -> new BehaviorView(path, document)
+            ).thenAccept(view -> view.navigateToOffset(target.offset())), activation));
+        }
         Path scripts = CompanionApp.instancePaths().scripts().toAbsolutePath().normalize();
         if (path.getParent().equals(scripts)
                 && fileName.endsWith(ScriptView.FILE_EXTENSION)

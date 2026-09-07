@@ -2,6 +2,7 @@ package com.github.minecraft_ta.totaldebug.client.companion;
 
 import com.github.minecraft_ta.totaldebug.protocol.CompanionProtocol;
 import com.github.minecraft_ta.totaldebug.protocol.behavior.DebugBehaviorResult;
+import com.github.minecraft_ta.totaldebug.protocol.behavior.DebugBehaviorRequest;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.DebugBehaviorRequestMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.DebugBehaviorResultMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ProtocolBindings;
@@ -88,7 +89,7 @@ public final class CompanionAppClient implements AutoCloseable {
     private volatile Runnable sessionClosedHandler = () -> { };
     private volatile Consumer<DebugBehaviorRequestMessage> behaviorRequestHandler = message ->
             sendDebugBehaviorResult(new DebugBehaviorResult(message.request().requestId(), false,
-                    "The Minecraft behavior handler is not active", ""));
+                    "The Minecraft behavior handler is not active", "", null));
     private volatile Consumer<CompanionStartupProgress> progressListener = progress -> { };
     private volatile String sessionToken;
     private volatile boolean closing;
@@ -259,6 +260,12 @@ public final class CompanionAppClient implements AutoCloseable {
                 failSession("Companion sent a behavior request before authentication", null);
                 return;
             }
+            if (message.request().action() == DebugBehaviorRequest.Action.APPLY
+                    && !isCurrentRuntimeInventory(message.request().compilationInventoryId())) {
+                sendDebugBehaviorResult(new DebugBehaviorResult(message.request().requestId(), false,
+                        "The compilation runtime inventory is stale. Recompile and Apply again.", "", null));
+                return;
+            }
             this.behaviorRequestHandler.accept(message);
         });
         this.client.getMessageBus().listenAlways(ServerHelloMessage.class, this::handleServerHello);
@@ -367,6 +374,13 @@ public final class CompanionAppClient implements AutoCloseable {
                 DebugTargetMessage.LOCAL_JVM,
                 ProcessHandle.current().pid()
         ));
+    }
+
+    public boolean isCurrentRuntimeInventory(String inventoryId) {
+        RuntimeInventoryMessage inventory = this.runtimeInventoryState;
+        return isAuthenticated() && this.client.isConnected()
+                && inventory.state() == RuntimeInventoryMessage.AVAILABLE
+                && inventory.inventoryId().equals(inventoryId);
     }
 
     private boolean isAuthenticated() {

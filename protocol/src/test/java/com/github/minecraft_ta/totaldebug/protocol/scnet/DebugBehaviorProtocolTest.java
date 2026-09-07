@@ -27,7 +27,9 @@ class DebugBehaviorProtocolTest {
                     ? new DebugBehaviorDefinition(id, "Glow \"雪\"", DebugBehaviorDefinition.Kind.ITEM,
                     "class Behavior { String s = \"\\n\"; }", "Behavior", "compiled-bundle", "runtime-hash") : null;
             var request = new DebugBehaviorRequest(UUID.randomUUID(), action,
-                    action == DebugBehaviorRequest.Action.PREPARE ? null : id, definition);
+                    action == DebugBehaviorRequest.Action.PREPARE ? null : id, definition,
+                    action == DebugBehaviorRequest.Action.PREPARE ? null : UUID.randomUUID(),
+                    action == DebugBehaviorRequest.Action.APPLY ? "inventory" : null);
             var outgoing = new DebugBehaviorRequestMessage(request);
             var output = new ByteBufferOutputStream();
             outgoing.write(output);
@@ -38,12 +40,36 @@ class DebugBehaviorProtocolTest {
     }
 
     @Test void resultRoundTripRetainsIdentityAndFailure() {
-        var result = new DebugBehaviorResult(UUID.randomUUID(), false, "Runtime mismatch", "expected-runtime");
+        var result = new DebugBehaviorResult(UUID.randomUUID(), false, "Runtime mismatch", "expected-runtime", null);
         var output = new ByteBufferOutputStream();
         new DebugBehaviorResultMessage(result).write(output);
         var incoming = new DebugBehaviorResultMessage();
         incoming.read(input(output));
         assertEquals(result, incoming.result());
+    }
+
+    @Test void mutationsRequirePreparedWorldAndSuccessfulResponsesIdentifyIt() {
+        UUID requestId = UUID.randomUUID();
+        UUID definitionId = UUID.randomUUID();
+        assertThrows(NullPointerException.class, () -> new DebugBehaviorRequest(requestId,
+                DebugBehaviorRequest.Action.BIND_HELD, definitionId, null, null, null));
+        assertThrows(IllegalArgumentException.class, () -> new DebugBehaviorRequest(requestId,
+                DebugBehaviorRequest.Action.PREPARE, definitionId, null, UUID.randomUUID(), null));
+        assertThrows(NullPointerException.class, () -> new DebugBehaviorResult(requestId, true, "Ready", "runtime", null));
+        String missingWorld = "{\"requestId\":\"" + requestId + "\",\"action\":\"BIND_HELD\",\"definitionId\":\"" + definitionId + "\"}";
+        assertThrows(IllegalArgumentException.class, () -> DebugBehaviorCodec.decodeRequest(missingWorld.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test void applyRequiresCompilationInventoryAndOtherActionsCannotCarryIt() {
+        UUID definitionId = UUID.randomUUID();
+        var definition = new DebugBehaviorDefinition(definitionId, "Behavior", DebugBehaviorDefinition.Kind.ITEM,
+                "class Behavior {}", "Behavior", "bundle", "runtime");
+        assertThrows(NullPointerException.class, () -> new DebugBehaviorRequest(UUID.randomUUID(),
+                DebugBehaviorRequest.Action.APPLY, definitionId, definition, UUID.randomUUID(), null));
+        assertThrows(IllegalArgumentException.class, () -> new DebugBehaviorRequest(UUID.randomUUID(),
+                DebugBehaviorRequest.Action.APPLY, definitionId, definition, UUID.randomUUID(), " "));
+        assertThrows(IllegalArgumentException.class, () -> new DebugBehaviorRequest(UUID.randomUUID(),
+                DebugBehaviorRequest.Action.PREPARE, definitionId, null, null, "inventory"));
     }
 
     @Test void rejectsOversizeMalformedAndIncompleteMessages() {
@@ -60,8 +86,8 @@ class DebugBehaviorProtocolTest {
     @Test @Timeout(10) void endpointBindingsDispatchRequestAndResult() throws Exception {
         assertEquals(26, CompanionProtocol.DEBUG_BEHAVIOR_REQUEST);
         assertEquals(27, CompanionProtocol.DEBUG_BEHAVIOR_RESULT);
-        var request = new DebugBehaviorRequest(UUID.randomUUID(), DebugBehaviorRequest.Action.PREPARE, null, null);
-        var result = new DebugBehaviorResult(request.requestId(), true, "Ready", "runtime");
+        var request = new DebugBehaviorRequest(UUID.randomUUID(), DebugBehaviorRequest.Action.PREPARE, null, null, null, null);
+        var result = new DebugBehaviorResult(request.requestId(), true, "Ready", "runtime", UUID.randomUUID());
         try (Server companion = new Server(); Client mod = new Client()) {
             ProtocolBindings.registerCompanion(companion.getMessageProcessor());
             ProtocolBindings.registerMod(mod.getMessageProcessor());

@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.Predicate;
 
 /** Relays authenticated behavior operations to the connected logical server. */
 public final class ClientDebugBehaviorService implements AutoCloseable {
@@ -27,21 +28,25 @@ public final class ClientDebugBehaviorService implements AutoCloseable {
     private final Consumer<Runnable> dispatch;
     private final Supplier<String> unavailableReason;
     private final Consumer<DebugBehaviorRequestPayload> send;
-    private final Map<UUID, Object> pending = new HashMap<>();
+    private final Predicate<String> currentInventory;
+    private final Map<UUID, Pending> pending = new HashMap<>();
     private final Set<UUID> queued = new HashSet<>();
     private long generation;
 
     public ClientDebugBehaviorService(CompanionAppClient companion) {
         this(companion::sendDebugBehaviorResult, task -> Minecraft.getInstance().execute(task),
-                ClientDebugBehaviorService::serverUnavailableReason, PacketDistributor::sendToServer);
+                ClientDebugBehaviorService::serverUnavailableReason, PacketDistributor::sendToServer,
+                companion::isCurrentRuntimeInventory);
     }
 
     ClientDebugBehaviorService(Consumer<DebugBehaviorResult> results, Consumer<Runnable> dispatch,
-                               Supplier<String> unavailableReason, Consumer<DebugBehaviorRequestPayload> send) {
+                               Supplier<String> unavailableReason, Consumer<DebugBehaviorRequestPayload> send,
+                               Predicate<String> currentInventory) {
         this.results = results;
         this.dispatch = dispatch;
         this.unavailableReason = unavailableReason;
         this.send = send;
+        this.currentInventory = currentInventory;
     }
 
     public synchronized void handleRequest(DebugBehaviorRequestMessage message) {
@@ -66,7 +71,12 @@ public final class ClientDebugBehaviorService implements AutoCloseable {
     private synchronized void sendRequest(DebugBehaviorRequest request) {
         String reason = this.unavailableReason.get();
         if (!reason.isEmpty()) { fail(request.requestId(), reason); return; }
-        Object token = new Object();
+        if (request.action() == DebugBehaviorRequest.Action.APPLY
+                && !this.currentInventory.test(request.compilationInventoryId())) {
+            fail(request.requestId(), "The compilation runtime inventory is stale. Recompile and Apply again.");
+            return;
+        }
+        Pending token = new Pending(request.action());
         this.pending.put(request.requestId(), token);
         long session = this.generation;
         try {
@@ -74,7 +84,7 @@ public final class ClientDebugBehaviorService implements AutoCloseable {
             CompletableFuture.delayedExecutor(45, TimeUnit.SECONDS).execute(() -> this.dispatch.accept(() -> {
                 synchronized (this) {
                     if (session == this.generation && this.pending.remove(request.requestId(), token)) {
-                        fail(request.requestId(), "Server behavior request timed out");
+                        fail(request.requestId(), uncertainOutcome("Server behavior request timed out", token.action));
                     }
                 }
             }));
@@ -95,7 +105,8 @@ public final class ClientDebugBehaviorService implements AutoCloseable {
 
     public synchronized void onServerDisconnect() {
         this.generation++;
-        for (UUID requestId : this.pending.keySet()) fail(requestId, "Disconnected from the server during the behavior request");
+        this.pending.forEach((requestId, request) -> fail(requestId,
+                uncertainOutcome("Disconnected from the server during the behavior request", request.action)));
         for (UUID requestId : this.queued) fail(requestId, "Disconnected from the server before the behavior request was sent");
         this.pending.clear();
         this.queued.clear();
@@ -103,9 +114,20 @@ public final class ClientDebugBehaviorService implements AutoCloseable {
 
     @Override public synchronized void close() { this.generation++; this.pending.clear(); this.queued.clear(); }
 
+    private static String uncertainOutcome(String reason, DebugBehaviorRequest.Action action) {
+        return action == DebugBehaviorRequest.Action.PREPARE ? reason
+                : reason + ". " + (action == DebugBehaviorRequest.Action.APPLY ? "Apply" : "Bind")
+                + " outcome is unknown; the server may have completed the request.";
+    }
+
+    private static final class Pending {
+        private final DebugBehaviorRequest.Action action;
+        private Pending(DebugBehaviorRequest.Action action) { this.action = action; }
+    }
+
     private void fail(UUID requestId, String reason) {
         this.results.accept(new DebugBehaviorResult(requestId, false,
-                reason.substring(0, Math.min(reason.length(), 16_384)), ""));
+                reason.substring(0, Math.min(reason.length(), 16_384)), "", null));
     }
 
     private static String serverUnavailableReason() {
@@ -114,6 +136,9 @@ public final class ClientDebugBehaviorService implements AutoCloseable {
         if (!connection.hasChannel(DebugBehaviorRequestPayload.TYPE)
                 || !connection.hasChannel(ForwardedCompanionPayload.TYPE)) {
             return "The current server does not support TotalDebug behaviors";
+        }
+        if (Minecraft.getInstance().getSingleplayerServer() == null) {
+            return "Applying debug behaviors requires the server class sources in Companion; dedicated-server source transfer is not available";
         }
         return "";
     }

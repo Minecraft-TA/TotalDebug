@@ -59,7 +59,7 @@ class DebugBehaviorRequestAssemblerTest {
     @Test void rejectsCorruptJsonAndCorrelationIdMismatch() {
         var assembler = new DebugBehaviorRequestAssembler();
         UUID player = UUID.randomUUID();
-        var request = new DebugBehaviorRequest(UUID.randomUUID(), DebugBehaviorRequest.Action.PREPARE, null, null);
+        var request = new DebugBehaviorRequest(UUID.randomUUID(), DebugBehaviorRequest.Action.PREPARE, null, null, null, null);
         byte[] bytes = DebugBehaviorCodec.encodeRequest(request);
         assertThrows(IllegalArgumentException.class, () -> assembler.accept(player,
                 new DebugBehaviorRequestPayload(UUID.randomUUID(), bytes.length, 0, bytes)));
@@ -99,6 +99,6 @@ class DebugBehaviorRequestAssemblerTest {
         UUID id = UUID.randomUUID();
         var definition = new DebugBehaviorDefinition(id, "Name", DebugBehaviorDefinition.Kind.BLOCK,
                 "class Behavior {}", "Behavior", bundle, "runtime");
-        return new DebugBehaviorRequest(UUID.randomUUID(), DebugBehaviorRequest.Action.APPLY, id, definition);
+        return new DebugBehaviorRequest(UUID.randomUUID(), DebugBehaviorRequest.Action.APPLY, id, definition, UUID.randomUUID(), "inventory");
     }
 }

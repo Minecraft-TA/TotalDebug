@@ -150,6 +150,21 @@ class DebugBehaviorSavedDataTest {
         assertEquals(0, loads.get());
         assertNull(disabled.behavior(id));
         assertNotNull(disabled.definition(id));
+        var enabledAfterRestart = data("runtime", new AtomicInteger());
+        enabledAfterRestart.restore(disabled.save(new CompoundTag(), null));
+        assertNotNull(enabledAfterRestart.behavior(id));
+    }
+
+    @Test
+    void preparedApplyCannotCrossWorldSessionsEvenWithTheSameRuntime() throws Exception {
+        var original = data("runtime", new AtomicInteger());
+        var differentWorld = data("runtime", new AtomicInteger());
+        var restartedWorld = data("runtime", new AtomicInteger());
+        restartedWorld.restore(original.save(new CompoundTag(), null));
+        assertDoesNotThrow(() -> original.requireWorldSession(original.worldSessionId()));
+        assertThrows(IllegalArgumentException.class, () -> differentWorld.requireWorldSession(original.worldSessionId()));
+        assertThrows(IllegalArgumentException.class, () -> restartedWorld.requireWorldSession(original.worldSessionId()));
+        assertThrows(IllegalArgumentException.class, () -> original.requireWorldSession(null));
     }
 
     @Test

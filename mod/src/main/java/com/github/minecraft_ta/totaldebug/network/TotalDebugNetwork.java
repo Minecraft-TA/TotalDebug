@@ -65,7 +65,7 @@ public final class TotalDebugNetwork {
         String rejection = ServerDebugBehaviorService.rejectionReason(player);
         if (!rejection.isEmpty()) {
             this.behaviorRequests.clear(player.getUUID());
-            sendBehaviorResult(player, new DebugBehaviorResult(payload.requestId(), false, rejection, ""));
+            sendBehaviorResult(player, new DebugBehaviorResult(payload.requestId(), false, rejection, "", null));
             return;
         }
         try {
@@ -76,7 +76,7 @@ public final class TotalDebugNetwork {
             String detail = exception.getMessage();
             sendBehaviorResult(player, new DebugBehaviorResult(payload.requestId(), false,
                     "Behavior request failed: " + (detail == null ? exception.getClass().getSimpleName()
-                            : detail.substring(0, Math.min(detail.length(), 8000))), ""));
+                            : detail.substring(0, Math.min(detail.length(), 8000))), "", null));
         }
     }
 
@@ -94,7 +94,7 @@ public final class TotalDebugNetwork {
         for (DebugBehaviorRequestAssembler.Expired expired : this.behaviorRequests.expire()) {
             ServerPlayer player = server.getPlayerList().getPlayer(expired.playerId());
             if (player != null) sendBehaviorResult(player, new DebugBehaviorResult(expired.requestId(), false,
-                    "Behavior request transfer timed out", ""));
+                    "Behavior request transfer timed out", "", null));
         }
     }
 }

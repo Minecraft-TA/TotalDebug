@@ -147,6 +147,8 @@ class InstalledBehaviorTest {
                 throw new RuntimeException(failure);
             }
         }).collect(Collectors.joining(File.pathSeparator));
-        return new InMemoryJavaCompiler().compile(source, "BehaviorFixture", classpath);
+        try (var compiler = new InMemoryJavaCompiler()) {
+            return compiler.compile(source, "BehaviorFixture", classpath);
+        }
     }
 }
