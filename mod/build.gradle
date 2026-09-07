@@ -161,3 +161,55 @@ tasks.register('releasePackagingTest', Test) {
     classpath = sourceSets.packagingTest.runtimeClasspath
     jvmArgumentProviders.add(new totaldebug.gradle.PackagedModArgumentProvider(releaseJar.flatMap { it.outputFile }))
 }
+
+// These sources and compiled behavior fixtures belong only to the isolated headless test server.
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+    behaviorFixtures {
+        compileClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    gameTestImplementation.extendsFrom implementation
+    gameTestRuntimeOnly.extendsFrom runtimeOnly
+    behaviorFixturesImplementation.extendsFrom implementation
+}
+neoForge.addModdingDependenciesTo sourceSets.gameTest
+neoForge.addModdingDependenciesTo sourceSets.behaviorFixtures
+
+tasks.named('processGameTestResources', ProcessResources) {
+    from(sourceSets.behaviorFixtures.output.classesDirs) {
+        into 'behavior-fixtures'
+        rename '(.*)\\.class', '$1.bin'
+    }
+    from(sourceSets.behaviorFixtures.java) { into 'behavior-sources' }
+}
+
+neoForge {
+    mods {
+        total_debug_tests { sourceSet(sourceSets.gameTest) }
+    }
+    runs.configureEach {
+        loadedMods = [mods.total_debug]
+    }
+    runs {
+        behaviorGameTest {
+            type = 'gameTestServer'
+            sourceSet = sourceSets.gameTest
+            loadedMods = [mods.total_debug, mods.total_debug_tests]
+            gameDirectory = rootProject.layout.buildDirectory.dir('behavior-gametest-run')
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'total_debug_tests'
+            systemProperty 'java.awt.headless', 'true'
+            jvmArgument '-Xmx2G'
+            programArgument '--nogui'
+            programArgument '--world'
+            programArgument 'behavior-test-world'
+            programArgument '--port'
+            programArgument '0'
+            disableIdeRun()
+        }
+    }
+}

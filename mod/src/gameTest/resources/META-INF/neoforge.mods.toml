@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="total_debug_tests"
+version="1"
+displayName="TotalDebug native behavior tests"
+
+[[dependencies.total_debug_tests]]
+modId="total_debug"
+type="required"
+versionRange="[0,)"
+ordering="AFTER"
+side="SERVER"
