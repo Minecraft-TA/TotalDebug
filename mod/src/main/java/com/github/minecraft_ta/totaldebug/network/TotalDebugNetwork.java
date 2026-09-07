@@ -14,7 +14,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 public final class TotalDebugNetwork {
-    public static final String PROTOCOL_VERSION = "2";
+    public static final String PROTOCOL_VERSION = "3";
 
     private final ForwardedCompanionPayloadSink forwardedCompanionPayloads = new ForwardedCompanionPayloadSink();
     private final DebugBehaviorRequestAssembler behaviorRequests = new DebugBehaviorRequestAssembler();
