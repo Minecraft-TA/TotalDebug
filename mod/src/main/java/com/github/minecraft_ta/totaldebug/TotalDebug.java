@@ -7,6 +7,8 @@ import com.github.minecraft_ta.totaldebug.runtime.PreparedRuntimeSources;
 import com.github.minecraft_ta.totaldebug.runtime.RuntimeSourceInventory;
 import com.github.minecraft_ta.totaldebug.runtime.RuntimeSourceMaterializer;
 import com.github.minecraft_ta.totaldebug.server.script.ServerScriptService;
+import com.github.minecraft_ta.totaldebug.server.script.ServerDebugBehaviorService;
+import com.github.minecraft_ta.totaldebug.behavior.DebugObjects;
 import com.github.minecraft_ta.totaldebug.tick.TickTaskScheduler;
 import io.github.classgraph.ClassGraph;
 import net.minecraft.world.level.block.Block;
@@ -31,6 +33,7 @@ public final class TotalDebug {
     private final TickTaskScheduler tickTaskScheduler;
     private final TotalDebugNetwork network;
     private final ServerScriptService serverScripts;
+    private final ServerDebugBehaviorService serverBehaviors;
     private List<RuntimeSourceInventory.Source> runtimeSourceInputs;
 
     public TotalDebug(IEventBus modEventBus, ModContainer modContainer) {
@@ -46,7 +49,9 @@ public final class TotalDebug {
                 .toString();
         this.tickTaskScheduler = new TickTaskScheduler();
         this.serverScripts = new ServerScriptService(this.tickTaskScheduler);
+        this.serverBehaviors = new ServerDebugBehaviorService();
         this.network = new TotalDebugNetwork(Objects.requireNonNull(modEventBus, "modEventBus"));
+        DebugObjects.register(modEventBus);
         TotalDebugConfig.register(modContainer);
 
         LOGGER.info("Initializing TotalDebug {}", this.version);
@@ -73,6 +78,10 @@ public final class TotalDebug {
 
     public ServerScriptService serverScripts() {
         return this.serverScripts;
+    }
+
+    public ServerDebugBehaviorService serverBehaviors() {
+        return this.serverBehaviors;
     }
 
     public synchronized PreparedRuntimeSources runtimeSources() throws IOException {

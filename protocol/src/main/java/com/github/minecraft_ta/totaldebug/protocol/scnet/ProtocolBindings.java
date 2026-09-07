@@ -9,6 +9,8 @@ public final class ProtocolBindings {
     }
 
     public static void registerMod(IMessageProcessor processor) {
+        processor.registerIncoming(CompanionProtocol.DEBUG_BEHAVIOR_REQUEST, DebugBehaviorRequestMessage.class, DebugBehaviorRequestMessage::new);
+        processor.registerOutgoing(CompanionProtocol.DEBUG_BEHAVIOR_RESULT, DebugBehaviorResultMessage.class);
         processor.registerIncoming(CompanionProtocol.READY, ReadyMessage.class, ReadyMessage::new);
         processor.registerBidirectional(CompanionProtocol.OPEN_CLASS, OpenClassMessage.class, OpenClassMessage::new);
         processor.registerIncoming(CompanionProtocol.RUN_SCRIPT, RunScriptMessage.class, RunScriptMessage::new);
@@ -23,6 +25,8 @@ public final class ProtocolBindings {
     }
 
     public static void registerCompanion(IMessageProcessor processor) {
+        processor.registerOutgoing(CompanionProtocol.DEBUG_BEHAVIOR_REQUEST, DebugBehaviorRequestMessage.class);
+        processor.registerIncoming(CompanionProtocol.DEBUG_BEHAVIOR_RESULT, DebugBehaviorResultMessage.class, DebugBehaviorResultMessage::new);
         processor.registerOutgoing(CompanionProtocol.READY, ReadyMessage.class);
         processor.registerBidirectional(CompanionProtocol.OPEN_CLASS, OpenClassMessage.class, OpenClassMessage::new);
         processor.registerOutgoing(CompanionProtocol.RUN_SCRIPT, RunScriptMessage.class);

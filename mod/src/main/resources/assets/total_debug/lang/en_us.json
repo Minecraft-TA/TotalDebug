@@ -1,4 +1,6 @@
 {
+  "item.total_debug.debug_item": "Debug Item",
+  "block.total_debug.debug_block": "Debug Block",
   "key.categories.total_debug": "TotalDebug",
   "key.total_debug.open_code_gui": "Open code view",
   "commands.total_debug.decompile.entity.failed": "Could not resolve entity type %s to a runtime class",

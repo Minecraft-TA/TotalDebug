@@ -1,6 +1,9 @@
 package com.github.minecraft_ta.totaldebug.client.companion;
 
 import com.github.minecraft_ta.totaldebug.protocol.CompanionProtocol;
+import com.github.minecraft_ta.totaldebug.protocol.behavior.DebugBehaviorResult;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.DebugBehaviorRequestMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.DebugBehaviorResultMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ProtocolBindings;
 import com.github.minecraft_ta.totaldebug.storage.CompanionSessionDescriptor;
 import com.github.minecraft_ta.totaldebug.storage.AppPaths;
@@ -82,6 +85,9 @@ public final class CompanionAppClient implements AutoCloseable {
             scriptId
     );
     private volatile Runnable sessionClosedHandler = () -> { };
+    private volatile Consumer<DebugBehaviorRequestMessage> behaviorRequestHandler = message ->
+            sendDebugBehaviorResult(new DebugBehaviorResult(message.request().requestId(), false,
+                    "The Minecraft behavior handler is not active", ""));
     private volatile Consumer<CompanionStartupProgress> progressListener = progress -> { };
     private volatile String sessionToken;
     private volatile boolean closing;
@@ -159,6 +165,19 @@ public final class CompanionAppClient implements AutoCloseable {
         this.scriptRequestHandler = Objects.requireNonNull(handler, "handler");
     }
 
+    public void setDebugBehaviorRequestHandler(Consumer<DebugBehaviorRequestMessage> handler) {
+        this.behaviorRequestHandler = Objects.requireNonNull(handler, "handler");
+    }
+
+    public void sendDebugBehaviorResult(DebugBehaviorResult result) {
+        if (!isAuthenticated()) return;
+        try {
+            this.client.getMessageProcessor().enqueueMessage(new DebugBehaviorResultMessage(result));
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            TotalDebug.LOGGER.debug("Companion transport rejected behavior result {}", result.requestId(), rejected);
+        }
+    }
+
     public void setStopScriptHandler(IntConsumer handler) {
         this.stopScriptHandler = Objects.requireNonNull(handler, "handler");
     }
@@ -234,6 +253,13 @@ public final class CompanionAppClient implements AutoCloseable {
 
     private void registerProtocol() {
         ProtocolBindings.registerMod(this.client.getMessageProcessor());
+        this.client.getMessageBus().listenAlways(DebugBehaviorRequestMessage.class, message -> {
+            if (!isAuthenticated()) {
+                failSession("Companion sent a behavior request before authentication", null);
+                return;
+            }
+            this.behaviorRequestHandler.accept(message);
+        });
         this.client.getMessageBus().listenAlways(ServerHelloMessage.class, this::handleServerHello);
         this.client.getMessageBus().listenAlways(
                 RetryRuntimeInventoryMessage.class,

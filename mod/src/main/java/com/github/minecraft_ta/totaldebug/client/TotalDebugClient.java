@@ -1,6 +1,8 @@
 package com.github.minecraft_ta.totaldebug.client;
 
 import com.github.minecraft_ta.totaldebug.client.companion.CompanionAppClient;
+import com.github.minecraft_ta.totaldebug.client.behavior.ClientDebugBehaviorService;
+import com.github.minecraft_ta.totaldebug.network.ForwardedDebugBehaviorResult;
 import com.github.minecraft_ta.totaldebug.client.companion.CompanionProgressActionBar;
 import com.github.minecraft_ta.totaldebug.client.decompile.ClientCodeOpenService;
 import com.github.minecraft_ta.totaldebug.client.input.CodeViewInput;
@@ -21,6 +23,7 @@ public final class TotalDebugClient {
     private final OpenCodeOperation openCode;
     private final CodeViewInput codeViewInput;
     private final ClientScriptService scripts;
+    private final ClientDebugBehaviorService behaviors;
 
     private TotalDebugClient(Path gameDirectory) {
         Path totalDebugDirectory = gameDirectory
@@ -46,10 +49,21 @@ public final class TotalDebugClient {
         });
         this.codeViewInput = new CodeViewInput(this::openOrFocus);
         this.scripts = new ClientScriptService(companionApp, TotalDebug.get().tickTasks());
-        TotalDebug.get().network().installForwardedCompanionReceiver(this.scripts::handleForwardedPayload);
+        this.behaviors = new ClientDebugBehaviorService(companionApp);
+        TotalDebug.get().network().installForwardedCompanionReceiver(payload -> {
+            if (ForwardedDebugBehaviorResult.MESSAGE_ID.equals(payload.messageId())) {
+                this.behaviors.handleForwardedPayload(payload);
+            } else {
+                this.scripts.handleForwardedPayload(payload);
+            }
+        });
+        companionApp.setDebugBehaviorRequestHandler(this.behaviors::handleRequest);
         companionApp.setScriptRequestHandler(this.scripts::handleRunRequest);
         companionApp.setStopScriptHandler(this.scripts::stopScript);
-        companionApp.setSessionClosedHandler(this.scripts::close);
+        companionApp.setSessionClosedHandler(() -> {
+            this.scripts.close();
+            this.behaviors.close();
+        });
     }
 
     public static synchronized void initialize(Minecraft minecraft) {
@@ -86,5 +100,6 @@ public final class TotalDebugClient {
 
     public void onServerDisconnect() {
         this.scripts.onServerDisconnect();
+        this.behaviors.onServerDisconnect();
     }
 }

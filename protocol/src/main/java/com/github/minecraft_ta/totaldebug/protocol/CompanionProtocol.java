@@ -14,6 +14,8 @@ public final class CompanionProtocol {
     public static final short RUNTIME_INVENTORY = 23;
     public static final short RETRY_RUNTIME_INVENTORY = 24;
     public static final short DEBUG_TARGET = 25;
+    public static final short DEBUG_BEHAVIOR_REQUEST = 26;
+    public static final short DEBUG_BEHAVIOR_RESULT = 27;
 
     private CompanionProtocol() {
     }
