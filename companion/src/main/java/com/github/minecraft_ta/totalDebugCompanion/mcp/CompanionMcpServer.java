@@ -1,6 +1,9 @@
 package com.github.minecraft_ta.totalDebugCompanion.mcp;
 
 import com.github.minecraft_ta.totalDebugCompanion.CompanionApp;
+import com.github.minecraft_ta.totalDebugCompanion.session.PrismInstances;
+import com.github.minecraft_ta.totalDebugCompanion.session.ProjectRegistry;
+import com.github.minecraft_ta.totalDebugCompanion.session.CompanionProfile;
 import com.github.minecraft_ta.totalDebugCompanion.jdt.CompanionClassIndex;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.server.McpServer;
@@ -153,10 +156,12 @@ public final class CompanionMcpServer implements AutoCloseable {
         try {
             CompanionMcpToolCatalog.validateRequest(request);
             long project = CompanionApp.projectGeneration();
-            boolean projectBound = !List.of("status", "job_wait", "job_cancel", "job_source").contains(request.name());
+            boolean projectBound = !List.of("status", "project_list", "project_open", "job_wait", "job_cancel", "job_source").contains(request.name());
             if (projectBound && CompanionApp.isSwitchingProjects()) throw new IllegalStateException("Project is switching");
             Map<String, Object> result = switch (request.name()) {
                 case "status" -> status();
+                case "project_list" -> projectList(Boolean.TRUE.equals(request.arguments().get("include_prism")));
+                case "project_open" -> openProject(request.arguments());
                 case "client_code_execute" -> execute(request.arguments(), CodeModeJobService.ExecutionSide.CLIENT, project);
                 case "server_code_execute" -> execute(request.arguments(), CodeModeJobService.ExecutionSide.SERVER, project);
                 case "job_wait" -> this.jobs.waitFor(
@@ -201,11 +206,54 @@ public final class CompanionMcpServer implements AutoCloseable {
     }
 
     private Map<String, Object> status() {
-        return Map.of(
+        var result = new java.util.LinkedHashMap<String, Object>(Map.of(
                 "companion_available", true,
                 "minecraft_connected", this.jobs.isAvailable(),
-                "debugger_connected", CompanionApp.isDebuggerConnected()
-        );
+                "debugger_connected", CompanionApp.isDebuggerConnected(),
+                "project_switching", CompanionApp.isSwitchingProjects()
+        ));
+        var current = CompanionApp.currentProject();
+        if (current != null) {
+            var project = CompanionApp.projects().stream().filter(item -> item.profile().equals(current)).findFirst()
+                    .orElseGet(() -> new ProjectRegistry.Project(null, current));
+            result.put("selected_project", projectMap(project, current));
+        }
+        var sources = CompanionApp.getRuntimeIndexStatus();
+        result.put("sources", Map.of("state", sources.phase().name().toLowerCase(java.util.Locale.ROOT), "detail", sources.detail()));
+        return result;
+    }
+
+    private Map<String, Object> projectList(boolean includePrism) throws IOException {
+        var current = CompanionApp.currentProject();
+        var known = CompanionApp.projects().stream().map(project -> projectMap(project, current)).toList();
+        var prism = includePrism ? PrismInstances.discover(
+                PrismInstances.home()).stream()
+                .map(profile -> projectMap(new ProjectRegistry.Project(null, profile), current)).toList()
+                : List.of();
+        return Map.of("projects", known, "prism_instances", prism);
+    }
+
+    private Map<String, Object> openProject(Map<String, Object> arguments) {
+        String id = optionalString(arguments, "project_id");
+        String directory = optionalString(arguments, "directory");
+        if ((id == null) == (directory == null)) throw new IllegalArgumentException("Supply exactly one of project_id or directory");
+        var profile = id != null ? CompanionApp.projects().stream().filter(project -> project.profile().id().equals(id))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown project: " + id)).profile()
+                : CompanionProfile.forGame(
+                        PrismInstances.gameDirectory(Path.of(directory)));
+        CompanionApp.openProject(profile, optionalString(arguments, "name")).join();
+        synchronized (CompanionApp.class) {
+            if (CompanionApp.isSwitchingProjects() || !profile.equals(CompanionApp.currentProject()))
+                throw new IllegalStateException("Another request changed the project after it opened");
+            return status();
+        }
+    }
+
+    private static Map<String, Object> projectMap(ProjectRegistry.Project project,
+                                                 CompanionProfile current) {
+        var profile = project.profile();
+        return Map.of("id", profile.id(), "name", project.name(), "directory", profile.workspaceDirectory().toString(),
+                "data_directory", profile.dataDirectory().toString(), "selected", profile.equals(current));
     }
 
     private Map<String, Object> execute(
@@ -218,7 +266,13 @@ public final class CompanionMcpServer implements AutoCloseable {
                 CodeModeJobService.ExecutionEnvironment.class,
                 Objects.requireNonNullElse(optionalString(arguments, "environment"), "thread")
         );
-        CodeModeJobService.JobSnapshot submitted = CompanionApp.inProject(project, () -> this.jobs.submit(code, imports, side, environment));
+        CodeModeJobService.JobSnapshot submitted = CompanionApp.inProject(project, () -> {
+            String expected = optionalString(arguments, "expected_project_id");
+            var current = CompanionApp.currentProject();
+            if (expected != null && (current == null || !expected.equals(current.id())))
+                throw new IllegalStateException("The selected project does not match expected_project_id");
+            return this.jobs.submit(code, imports, side, environment);
+        });
         return this.jobs.waitFor(
                 submitted.jobId(),
                 optionalInteger(arguments, "wait_ms", 10_000)

@@ -22,7 +22,9 @@ Switching saves and closes project editors; a failed save prevents the switch. I
 
 If remembering the selection fails, the new project remains open and Companion reports the save error. Selecting it again retries persistence; until then, restarting reopens the last successfully remembered project.
 
-The application API supports listing known projects and opening a `CompanionProfile`, including one created with `CompanionProfile.forGame(path)`. Project-selector UI, project MCP tools, launcher controls and restoring open tabs are subsequent work.
+The project menu at the top left opens a Minecraft directory or an instance found in the default Prism installation. Recent projects show their name, directory and selected/connected state. Names come from the instance folder above `minecraft` or `.minecraft`; development `run` folders include their parent name. Rename is optional, and Reset to automatic name removes the override. Removing a recent project never deletes its files; the currently selected project cannot be removed.
+
+The header uses text only. The recent-project menu uses local Prism artwork when available, with no initials or substitute icon when it is missing. The MCP tools `project_list` and `project_open` use the same project selection backend. Launcher controls, Companion-initiated game attachment and restoring open tabs remain subsequent work.
 
 ## Scripts and evaluation
 

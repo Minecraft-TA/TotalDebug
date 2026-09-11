@@ -47,4 +47,23 @@ class ProjectRegistryTest {
         Path game = Files.createDirectories(directory.resolve(name).resolve("minecraft"));
         return new CompanionProfile(name, Files.createDirectories(game.resolve("total-debug")), game);
     }
+
+    @Test void namesAreAutomaticUnlessExplicitlyOverridden() throws Exception {
+        AppPaths paths = new AppPaths(directory.resolve("app"));
+        var a = profile("ATM10");
+        var b = profile("Development");
+        var registry = ProjectRegistry.open(paths);
+        registry.select(a);
+        assertEquals("ATM10", registry.projects().getFirst().name());
+        assertFalse(Files.readString(paths.projects()).contains("nameOverride"));
+        registry.rename(a.id(), "My pack");
+        assertEquals("My pack", ProjectRegistry.open(paths).projects().getFirst().name());
+        registry.rename(a.id(), null);
+        assertEquals("ATM10", registry.projects().getFirst().name());
+        registry.select(b);
+        registry.forget(a.id());
+        assertEquals(1, ProjectRegistry.open(paths).projects().size());
+        assertTrue(Files.isDirectory(a.dataDirectory()));
+        assertThrows(IllegalArgumentException.class, () -> registry.forget(b.id()));
+    }
 }

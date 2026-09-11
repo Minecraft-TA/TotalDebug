@@ -14,11 +14,12 @@ import java.util.Objects;
 
 /** Remembers existing instance directories; it never moves or deletes their contents. */
 public final class ProjectRegistry {
-    public record Project(String name, CompanionProfile profile) {
+    public record Project(String nameOverride, CompanionProfile profile) {
         public Project {
-            if (Objects.requireNonNull(name).isBlank()) throw new IllegalArgumentException("Project name is blank");
+            nameOverride = nameOverride == null || nameOverride.isBlank() ? null : nameOverride.strip();
             Objects.requireNonNull(profile);
         }
+        public String name() { return nameOverride == null ? defaultName(profile) : nameOverride; }
     }
 
     private final AppPaths paths;
@@ -37,7 +38,8 @@ public final class ProjectRegistry {
                 for (var value : JsonFiles.array(json, "projects")) {
                     var entry = value.getAsJsonObject();
                     var profile = CompanionProfile.fromJson(entry);
-                    if (registry.projects.putIfAbsent(profile.id(), new Project(JsonFiles.string(entry, "name"), profile)) != null)
+                    String override = entry.has("nameOverride") ? JsonFiles.string(entry, "nameOverride") : null;
+                    if (registry.projects.putIfAbsent(profile.id(), new Project(override, profile)) != null)
                         throw new IllegalArgumentException("Duplicate project id: " + profile.id());
                 }
                 if (!registry.projects.containsKey(registry.selected)) throw new IllegalArgumentException("Selected project is missing");
@@ -52,7 +54,7 @@ public final class ProjectRegistry {
         return registry;
     }
 
-    public synchronized List<Project> projects() { return List.copyOf(this.projects.values()); }
+    public synchronized List<Project> projects() { return List.copyOf(this.projects.values()).reversed(); }
 
     public synchronized CompanionProfile selected() {
         Project project = this.projects.get(this.selected);
@@ -63,28 +65,47 @@ public final class ProjectRegistry {
         if (profile.equals(selected())) return;
         var replacement = new LinkedHashMap<>(this.projects);
         Project previous = replacement.get(profile.id());
-        String name = previous == null ? defaultName(profile) : previous.name();
-        replacement.put(profile.id(), new Project(name, profile));
+        replacement.remove(profile.id());
+        replacement.put(profile.id(), new Project(previous == null ? null : previous.nameOverride(), profile));
+        write(replacement, profile.id());
+    }
+
+    public synchronized void rename(String id, String nameOverride) throws IOException {
+        var project = Objects.requireNonNull(this.projects.get(id), "Unknown project");
+        var replacement = new LinkedHashMap<>(this.projects);
+        replacement.put(id, new Project(nameOverride, project.profile()));
+        write(replacement, this.selected);
+    }
+
+    public synchronized void forget(String id) throws IOException {
+        if (Objects.equals(id, this.selected)) throw new IllegalArgumentException("Open another project before removing this one from recent projects");
+        var replacement = new LinkedHashMap<>(this.projects);
+        if (replacement.remove(id) != null) write(replacement, this.selected);
+    }
+
+    private void write(Map<String, Project> replacement, String selected) throws IOException {
         JsonObject json = new JsonObject();
         json.addProperty("format", 1);
-        json.addProperty("selected", profile.id());
+        json.addProperty("selected", selected);
         JsonArray entries = new JsonArray();
         for (Project project : replacement.values()) {
             JsonObject entry = project.profile().toJson();
-            entry.addProperty("name", project.name());
+            if (project.nameOverride() != null) entry.addProperty("nameOverride", project.nameOverride());
             entries.add(entry);
         }
         json.add("projects", entries);
         JsonFiles.write(this.paths.projects(), json);
         this.projects.clear();
         this.projects.putAll(replacement);
-        this.selected = profile.id();
+        this.selected = selected;
     }
 
-    private static String defaultName(CompanionProfile profile) {
+    public static String defaultName(CompanionProfile profile) {
         var path = profile.workspaceDirectory();
-        if (path.getFileName() != null && path.getFileName().toString().equals("minecraft") && path.getParent() != null)
+        if (path.getFileName() != null && List.of("minecraft", ".minecraft").contains(path.getFileName().toString()) && path.getParent() != null)
             path = path.getParent();
+        if (path.getFileName() != null && path.getFileName().toString().equals("run") && path.getParent() != null)
+            return path.getParent().getFileName() + " / run";
         return path.getFileName() == null ? path.toString() : path.getFileName().toString();
     }
 }

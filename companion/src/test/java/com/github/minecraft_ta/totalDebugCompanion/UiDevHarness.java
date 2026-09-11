@@ -864,8 +864,18 @@ public final class UiDevHarness {
         CompanionProfile profile = new CompanionProfile(
                 "ui-dev",
                 root,
-                workspace
+                argument(args, "--project-reference=").map(Path::of).orElse(workspace)
         );
+        if (argument(args, "--project-reference=").isPresent()) {
+            var registry = com.github.minecraft_ta.totalDebugCompanion.session.ProjectRegistry.open(
+                    new com.github.minecraft_ta.totaldebug.storage.AppPaths(root.resolve("app")));
+            var secondary = argument(args, "--project-secondary=");
+            if (secondary.isPresent()) registry.select(new CompanionProfile("ui-secondary", root.resolve("secondary"), Path.of(secondary.get())));
+            registry.select(profile);
+            var field = CompanionApp.class.getDeclaredField("projects");
+            field.setAccessible(true);
+            field.set(null, registry);
+        }
         CompanionApp.configureWithoutSession(profile, indexFile, List.of(sampleClasses), "ui-dev");
         writeSampleSource(sample);
 
@@ -921,7 +931,15 @@ public final class UiDevHarness {
         System.out.println("theme: " + com.github.minecraft_ta.totalDebugCompanion.ui.theme.ThemeManager.current().id());
         System.out.println("F9 = component inspector, F10 = UI defaults inspector");
 
+        Path projectIcon = Arrays.asList(args).contains("--project-header-icon")
+                ? com.github.minecraft_ta.totalDebugCompanion.session.PrismInstances.iconFile(profile) : null;
+        javax.swing.Icon comparisonIcon = projectIcon == null ? null : new javax.swing.ImageIcon(
+                ImageIO.read(projectIcon.toFile()).getScaledInstance(18, 18, java.awt.Image.SCALE_SMOOTH));
         SwingUtilities.invokeAndWait(() -> {
+            if (argument(args, "--project-reference=").isPresent()) {
+                MainWindow.INSTANCE.setTitle("Companion project selector preview");
+                MainWindow.INSTANCE.getJMenuBar().getMenu(0).setIcon(comparisonIcon);
+            }
             FlatInspector.install("F9");
             FlatUIDefaultsInspector.install("F10");
             MainWindow.INSTANCE.getEditorTabs().openEditorTab(new CodeView(
