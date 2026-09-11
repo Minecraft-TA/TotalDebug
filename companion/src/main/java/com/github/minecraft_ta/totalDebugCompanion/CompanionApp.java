@@ -365,9 +365,31 @@ public final class CompanionApp {
 
     /** Application API; selection controls and MCP project tools are added separately. */
     public static CompletableFuture<Void> openProject(CompanionProfile requested) {
+        return openProject(requested, null);
+    }
+
+    public static CompletableFuture<Void> openProject(CompanionProfile requested, String nameOverride) {
         Objects.requireNonNull(requested);
         return CompletableFuture.runAsync(() -> {
-            try { switchProject(requested); }
+            try {
+                switchProject(requested);
+                if (nameOverride != null) projects.rename(requested.id(), nameOverride);
+                if (uiStarted) SwingUtilities.invokeLater(() -> MainWindow.INSTANCE.refreshProfile());
+            }
+            catch (IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
+        }, projectWorker);
+    }
+
+    public static CompletableFuture<Void> renameProject(String id, String nameOverride) {
+        return CompletableFuture.runAsync(() -> {
+            try { projects.rename(id, nameOverride); }
+            catch (IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
+        }, projectWorker);
+    }
+
+    public static CompletableFuture<Void> forgetProject(String id) {
+        return CompletableFuture.runAsync(() -> {
+            try { projects.forget(id); }
             catch (IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
         }, projectWorker);
     }

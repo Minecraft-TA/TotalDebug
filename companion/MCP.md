@@ -18,13 +18,13 @@ The active endpoint is written to `<companion-app-home>/run/companion/mcp-endpoi
 
 Companion removes the descriptor when it closes. A Minecraft disconnect does not stop MCP.
 
-Project switching also preserves this endpoint and initialized MCP clients. Outstanding code jobs keep their original context and are marked disconnected after cancellation is requested. Project-bound requests reject stale results, and code/debugger mutations are admitted against the project generation in which the request started. Project list/open tools are not yet exposed through MCP.
+Project switching preserves this endpoint and initialized MCP clients. Outstanding code jobs keep their original context and are marked disconnected before cancellation is requested. Project-bound requests reject stale results, and code/debugger mutations are admitted against the project generation in which the request started. Project list/open tools remain available independently of a game connection.
 
 ## Response policy
 
-Each tool returns only the values needed to use that tool. Runtime paths, hashes, profile metadata, timestamps, and artifact locations do not appear in normal status or job responses.
+Each tool returns the values needed to use it. Project tools and status include project identity, name and directories so callers can choose and verify their target. Internal runtime hashes and artifact locations do not appear in normal status or job responses.
 
-- `status` returns `companion_available`, `minecraft_connected`, and `debugger_connected`.
+- `status` returns `companion_available`, `minecraft_connected`, `debugger_connected`, `project_switching`, source readiness, and the selected project when one is open.
 - Job responses return `job_id`, `state`, and any available `logs`, `result`, or `error`.
 - A sidecar connection failure returns one `error` object with `code`, `stage`, `endpoint_health`, and `retryable`.
 
@@ -32,8 +32,10 @@ Every tool advertises an `outputSchema` covering its exact success result and th
 
 ## Tools
 
-- `status` reports Companion, Minecraft, and debugger connectivity.
-- `client_code_execute` runs a value-returning Java body in the Minecraft client JVM.
+- `status` reports connectivity, selected project identity/name/directories, switching state and source index state/detail. An open project can be offline, and indexing can continue after opening.
+- `project_list(include_prism=false)` returns remembered projects and optionally instances discovered in the default local Prism directory. Discovery does not modify instances.
+- `project_open(project_id | directory, name?)` opens exactly one remembered ID or game/Prism instance directory. The optional name overrides the automatic folder name. The response has the same shape as `status`. Opening saves/closes editors and changes the active project; it does not launch Minecraft or ask a running game to connect.
+- `client_code_execute` runs a value-returning Java body in the Minecraft client JVM. Both code execution tools accept `expected_project_id` to reject a request if the selected project has changed since it was chosen.
 - `server_code_execute` runs the same contract with server authority.
 - `job_wait` waits for one asynchronous code job.
 - `job_cancel` requests cancellation of one code job.

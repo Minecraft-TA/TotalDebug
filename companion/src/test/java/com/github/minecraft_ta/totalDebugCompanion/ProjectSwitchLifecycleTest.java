@@ -73,6 +73,19 @@ class ProjectSwitchLifecycleTest {
             assertEquals(java.util.List.of("watch A"), CompanionApp.instanceState().debuggerWatches());
             assertEquals("A", Files.readString(CompanionApp.instancePaths().scripts().resolve("shared.tdscript")));
             assertEquals("B", Files.readString(b.dataDirectory().resolve("scripts/shared.tdscript")));
+            var opened = client.callTool(new io.modelcontextprotocol.spec.McpSchema.CallToolRequest("project_open", Map.of("project_id", b.id())));
+            assertFalse(Boolean.TRUE.equals(opened.isError()));
+            assertEquals(b, CompanionApp.currentProject());
+            opened = client.callTool(new io.modelcontextprotocol.spec.McpSchema.CallToolRequest("project_open", Map.of("directory", a.workspaceDirectory().toString())));
+            assertFalse(Boolean.TRUE.equals(opened.isError()));
+            assertEquals(a, CompanionApp.currentProject());
+            var listed = client.callTool(new io.modelcontextprotocol.spec.McpSchema.CallToolRequest("project_list", Map.of()));
+            assertFalse(Boolean.TRUE.equals(listed.isError()));
+            assertEquals(2, ((java.util.List<?>) ((Map<?, ?>) listed.structuredContent()).get("projects")).size());
+            var wrongProject = client.callTool(new io.modelcontextprotocol.spec.McpSchema.CallToolRequest("client_code_execute",
+                    Map.of("code", "return 1;", "expected_project_id", b.id())));
+            assertTrue(Boolean.TRUE.equals(wrongProject.isError()));
+            assertTrue(wrongProject.structuredContent().toString().contains("expected_project_id"));
             var missing = new CompanionProfile("missing", root.resolve("absent/total-debug"), root.resolve("absent"));
             assertThrows(java.util.concurrent.ExecutionException.class,
                     () -> CompanionApp.openProject(missing).get(10, TimeUnit.SECONDS));
@@ -111,7 +124,7 @@ class ProjectSwitchLifecycleTest {
         Path game = Files.createDirectories(root.resolve(id));
         Path data = game.resolve("total-debug");
         Files.createDirectories(data.resolve("scripts"));
-        return new CompanionProfile(id, data, game);
+        return CompanionProfile.forGame(game);
     }
 
     private static void verifyEditorSwitch(CompanionProfile a, CompanionProfile b, AppPaths paths) throws Exception {

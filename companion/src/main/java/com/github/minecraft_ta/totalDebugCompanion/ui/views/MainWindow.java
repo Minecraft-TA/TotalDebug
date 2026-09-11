@@ -40,6 +40,8 @@ public class MainWindow extends JFrame implements AWTEventListener {
     private final FileTreeView fileTreeView;
     private final NavigationService navigationService;
     private final JMenu scriptMenu = new JMenu("Script");
+    private final com.github.minecraft_ta.totalDebugCompanion.ui.components.global.ProjectSelector projectSelector =
+            new com.github.minecraft_ta.totalDebugCompanion.ui.components.global.ProjectSelector();
     private final JButton debuggerState = new JButton("Debugger: Unavailable", Icons.DEBUG);
     private final ApplicationStatusBar statusBar;
     private final Action evaluateExpressionAction;
@@ -70,6 +72,7 @@ public class MainWindow extends JFrame implements AWTEventListener {
 
         var menuBar = new JMenuBar();
         menuBar.setBorder(BorderFactory.createEmptyBorder());
+        menuBar.add(this.projectSelector);
 
         var fileMenu = new JMenu("File");
         fileMenu.add(new AbstractAction("Settings...", Icons.SETTINGS) {
@@ -366,6 +369,7 @@ public class MainWindow extends JFrame implements AWTEventListener {
     }
 
     public void refreshProfile() {
+        this.projectSelector.refresh();
         this.fileTreeView.reloadProfile();
         refreshActions();
     }
