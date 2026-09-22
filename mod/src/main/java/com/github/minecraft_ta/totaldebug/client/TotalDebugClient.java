@@ -8,6 +8,8 @@ import com.github.minecraft_ta.totaldebug.client.script.ClientScriptService;
 import com.github.minecraft_ta.totaldebug.config.TotalDebugConfig;
 import com.github.minecraft_ta.totaldebug.TotalDebug;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ServerManifestMessage;
+import com.github.minecraft_ta.totaldebug.network.ForwardedExecutionResult;
+import com.github.minecraft_ta.totaldebug.network.ForwardedPayloadRouter;
 import com.github.minecraft_ta.totaldebug.network.ServerSourceRequestPayload;
 import net.minecraft.client.Minecraft;
 
@@ -57,7 +59,9 @@ public final class TotalDebugClient {
         });
         this.codeViewInput = new CodeViewInput(this::openOrFocus);
         this.scripts = new ClientScriptService(companionApp, TotalDebug.get().tickTasks());
-        TotalDebug.get().network().installForwardedCompanionReceiver(this.scripts::handleForwardedPayload);
+        ForwardedPayloadRouter forwarded = new ForwardedPayloadRouter()
+                .register(ForwardedExecutionResult.MESSAGE_ID, this.scripts::handleForwardedPayload);
+        TotalDebug.get().network().installForwardedCompanionReceiver(forwarded);
         companionApp.setScriptRequestHandler(this.scripts::handleRunRequest);
         companionApp.setStopScriptHandler(this.scripts::stopScript);
         companionApp.setSessionClosedHandler(this.scripts::close);

@@ -5,7 +5,7 @@ import com.github.minecraft_ta.totaldebug.client.companion.CompanionAppClient;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.RunScriptMessage;
 import com.github.minecraft_ta.totaldebug.network.ForwardedCompanionPayload;
 import com.github.minecraft_ta.totaldebug.network.ForwardedExecutionResult;
-import com.github.minecraft_ta.totaldebug.network.ForwardedExecutionResultAssembler;
+import com.github.minecraft_ta.totaldebug.network.ForwardedTransfer;
 import com.github.minecraft_ta.totaldebug.network.RunServerScriptPayload;
 import com.github.minecraft_ta.totaldebug.network.StopServerScriptPayload;
 import com.github.minecraft_ta.totaldebug.protocol.execution.ScriptExecutionEnvironment;
@@ -32,7 +32,7 @@ public final class ClientScriptService implements AutoCloseable {
     private final ExecutionResultSink resultSink;
     private final TickTaskScheduler tickTasks;
     private final ServerScriptTransport serverTransport;
-    private final ForwardedExecutionResultAssembler forwardedResults = new ForwardedExecutionResultAssembler();
+    private final ForwardedTransfer.Assembler forwardedResults = ForwardedExecutionResult.assembler();
     private final Map<Integer, Run> activeRuns = new ConcurrentHashMap<>();
     private final Map<Integer, Run> executions = new ConcurrentHashMap<>();
     private long nextExecutionId;
@@ -163,23 +163,23 @@ public final class ClientScriptService implements AutoCloseable {
     }
 
     public void handleForwardedPayload(ForwardedCompanionPayload payload) {
-        ForwardedExecutionResult.Chunk chunk;
+        ForwardedTransfer.Chunk chunk;
         try {
             chunk = ForwardedExecutionResult.decodeChunk(payload);
         } catch (IllegalArgumentException exception) {
             TotalDebug.LOGGER.warn("Discarding invalid forwarded companion payload {}", payload.messageId(), exception);
             return;
         }
-        Run run = this.executions.get(chunk.scriptId());
+        Run run = this.executions.get(chunk.correlation());
         if (run == null || run.side() != ExecutionSide.SERVER) {
             TotalDebug.LOGGER.warn(
                     "Discarding an execution-result chunk for inactive or client-side script {}",
-                    chunk.scriptId()
+                    chunk.correlation()
             );
             return;
         }
         try {
-            this.forwardedResults.accept(chunk).ifPresent(result ->
+            this.forwardedResults.accept(chunk).map(ForwardedExecutionResult::fromTransfer).ifPresent(result ->
                     acceptResult(result.scriptId(), result.result(), ExecutionSide.SERVER));
         } catch (IllegalArgumentException exception) {
             TotalDebug.LOGGER.warn("Discarding invalid forwarded execution result", exception);
