@@ -102,6 +102,37 @@ class ProtocolBindingsTest {
     }
 
     @Test
+    void companionReceivesInspectionTargetsAndIgnoresItsOwnRequests() throws Exception {
+        try (Server server = endpoint(ProtocolBindings::registerCompanion)) {
+            var received = new CompletableFuture<String>();
+            server.getMessageBus().listenAlways(
+                    InspectTargetMessage.class,
+                    message -> received.complete(message.subject().format() + "|" + message.focus()));
+            try (SocketChannel socket = SocketChannel.open(server.getLocalAddress())) {
+                write(socket, CompanionProtocol.INSPECT_REQUEST, new byte[]{-1});
+                write(socket, CompanionProtocol.INSPECT_TARGET, HexFormat.of().parseHex(GoldenMessages.INSPECT_TARGET));
+                assertEquals("item minecraft:stone|west", received.get(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test
+    void modReceivesInspectionRequestsAndIgnoresItsOwnResults() throws Exception {
+        try (Server server = endpoint(ProtocolBindings::registerMod)) {
+            var received = new CompletableFuture<Integer>();
+            server.getMessageBus().listenAlways(
+                    InspectRequestMessage.class,
+                    message -> received.complete(message.requestId()));
+            try (SocketChannel socket = SocketChannel.open(server.getLocalAddress())) {
+                write(socket, CompanionProtocol.INSPECTION_RESULT, new byte[]{-1});
+                write(socket, CompanionProtocol.INSPECT_TARGET, new byte[]{-1});
+                write(socket, CompanionProtocol.INSPECT_REQUEST, HexFormat.of().parseHex(GoldenMessages.INSPECT_REQUEST));
+                assertEquals(7, received.get(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test
     void incomingForwardableMessageCannotBeSentThroughTheModTransport() throws Exception {
         try (ServerSocketChannel listener = ServerSocketChannel.open(); Client client = new Client()) {
             listener.bind(new InetSocketAddress("127.0.0.1", 0));

@@ -188,6 +188,11 @@ public final class ExecutionResultCodec {
         return result;
     }
 
+    /** Applies the decoder's structural checks to a value graph carried inside another document. */
+    public static void validate(ExecutionValue value) {
+        validateValue(Objects.requireNonNull(value, "value"), 0, new int[1]);
+    }
+
     private static Encoded encoded(ExecutionResult result) {
         String json = GSON.toJson(result);
         return new Encoded(result, json, json.getBytes(StandardCharsets.UTF_8).length);
