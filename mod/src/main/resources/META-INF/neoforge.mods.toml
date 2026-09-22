@@ -13,6 +13,9 @@ description='''
 In-game debugging and diagnostics tools for Minecraft development and automation.
 '''
 
+[[accessTransformers]]
+file="META-INF/accesstransformer.cfg"
+
 [[dependencies.total_debug]]
 modId="neoforge"
 type="required"
