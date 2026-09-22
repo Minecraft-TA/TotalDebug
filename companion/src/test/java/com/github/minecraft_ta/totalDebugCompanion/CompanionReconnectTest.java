@@ -1,5 +1,7 @@
 package com.github.minecraft_ta.totalDebugCompanion;
 
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
+
 import com.github.minecraft_ta.totalDebugCompanion.model.ServiceStatus;
 import com.github.minecraft_ta.totalDebugCompanion.bytecode.RuntimeSnapshotBytecodeSource;
 import com.github.minecraft_ta.totalDebugCompanion.mcp.CodeModeJobService;
@@ -427,6 +429,7 @@ class CompanionReconnectTest {
         public void setMcpStatus(ServiceStatus status) { }
         public void setRuntimeIndexStatus(RuntimeIndexService.Status status) { }
         public void navigate(NavigationTarget target, NavigationService.Activation activation) { }
+        public void inspectBlock(BlockTarget target) {}
         public void focus() { fail("Automatic connection must not focus Companion"); }
         public void showError(String title, String message) { fail(message); }
         public void dispose() { }

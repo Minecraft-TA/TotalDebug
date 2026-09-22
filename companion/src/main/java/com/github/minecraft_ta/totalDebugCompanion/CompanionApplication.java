@@ -1,5 +1,10 @@
 package com.github.minecraft_ta.totalDebugCompanion;
 
+import com.github.minecraft_ta.totalDebugCompanion.inspection.WorldInspectionService;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionResult;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectRequestMessage;
+
 import com.github.minecraft_ta.totalDebugCompanion.notification.NotificationCenter;
 import com.github.minecraft_ta.totalDebugCompanion.notification.NotificationCenter.Source;
 import com.github.minecraft_ta.totalDebugCompanion.notification.NotificationCenter.Severity;
@@ -110,6 +115,23 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
         Launch(ProjectScope project) { this.project = project; }
     }
     private volatile Launch launch;
+    private WorldInspectionService inspections;
+    private record PendingInspection(ProjectScope scope, BlockTarget target) {}
+    private volatile PendingInspection pendingInspection;
+
+    private void inspectBlock(BlockTarget target) {
+        ProjectScope scope = current;
+        if (scope == null || !scope.isActive()) return;
+        var requested = new PendingInspection(scope, target);
+        pendingInspection = requested;
+        onUi(view -> {
+            if (pendingInspection == requested && current == scope && scope.isActive()) {
+                pendingInspection = null;
+                view.inspectBlock(target);
+            }
+        });
+    }
+
     private final PrismGameLauncher gameLauncher;
     private final ExecutorService projectWorker = Executors.newSingleThreadExecutor(
             runnable -> Thread.ofPlatform().daemon().name("companion-projects").unstarted(runnable));
@@ -146,6 +168,8 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
             });
             restoreProfile();
             session = new CompanionSession(token, this::attachSelectedProfile, new CompanionSession.Listener() {
+                @Override public void inspectBlock(BlockTarget target) { CompanionApplication.this.inspectBlock(target); }
+                @Override public void inspectionResult(InspectionResult result) { inspections.received(result); }
                 @Override public void openClass(OpenClassMessage message) {
                     CompanionApplication.this.openClass(message.binaryName(), message.targetType(), message.targetIdentifier());
                 }
@@ -166,6 +190,7 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
 
                 @Override
                 public void disconnected() {
+                    if (inspections != null) inspections.disconnected();
                     if (editorRuns != null) editorRuns.disconnected(closed || reconnect != null || current == null || current.phase() == ProjectScope.Phase.RETIRED);
                     scriptCompiler.runtimeDisconnected();
                     synchronized (lifecycleLock) {
@@ -211,6 +236,7 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
                     handleDebugTarget(message);
                 }
             });
+            inspections = new WorldInspectionService(this::currentScope, request -> session.send(new InspectRequestMessage(request)));
             scriptExecutions = new ScriptExecutionService(session, scriptCompiler, this::isConnected);
             editorRuns = new EditorScriptRunService(scriptExecutions, session, notifications);
             session.setProjectSelectionHandler(hello -> {
@@ -250,6 +276,7 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
         cancelReconnect("Companion is closing");
         cancelLaunch("Companion is closing");
         notifications.close();
+        if (inspections != null) inspections.close();
         if (editorRuns != null) editorRuns.close();
         try (var shutdown = RuntimePhase.start("companion.shutdown")) {
             mcpWorker.close();
@@ -981,7 +1008,7 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
         if (!SwingUtilities.isEventDispatchThread()) throw new IllegalStateException("Create the window on the EDT");
         synchronized (lifecycleLock) { checkWindowCreation(); }
         MainWindow window = new MainWindow(this::currentScope, getDebuggerController(), codeInsightService,
-                scriptExecutions, session, notifications, editorRuns, runtimeIndexService, this::openDebugFrame, this::exit, this, this::setMcpEnabled);
+                scriptExecutions, session, notifications, editorRuns, runtimeIndexService, this::openDebugFrame, this::exit, this, this::setMcpEnabled, inspections);
         List<PendingNavigation> queued;
         try {
             synchronized (lifecycleLock) {
@@ -1000,6 +1027,9 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
             throw failure;
         }
         for (PendingNavigation pending : queued) window.navigate(pending.target(), pending.activation());
+        var inspection = pendingInspection;
+        pendingInspection = null;
+        if (inspection != null && inspection.scope() == current && current.isActive()) window.inspectBlock(inspection.target());
         return window;
     }
 

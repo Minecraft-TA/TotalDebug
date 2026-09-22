@@ -1,5 +1,12 @@
 package com.github.minecraft_ta.totaldebug.client.companion;
 
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionRequest;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionResult;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectTargetMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectRequestMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectionResultMessage;
+
 import com.github.minecraft_ta.totaldebug.storage.InstancePaths;
 
 import com.github.minecraft_ta.totaldebug.protocol.CompanionProtocol;
@@ -282,6 +289,14 @@ public final class CompanionAppClient implements AutoCloseable {
         send(new ExecutionResultMessage(scriptId, result));
     }
 
+    private Consumer<InspectionRequest> inspectionHandler = request -> {};
+    public void setInspectionHandler(Consumer<InspectionRequest> handler) { inspectionHandler = Objects.requireNonNull(handler); }
+    public void sendInspectionResult(InspectionResult result) { send(new InspectionResultMessage(result)); }
+    public synchronized void inspectAndFocus(BlockTarget target, Runnable beforeTransfer) throws IOException {
+        ensureConnectedAndReady();
+        transferForeground(beforeTransfer, () -> send(new InspectTargetMessage(target)));
+    }
+
     public synchronized void openClassAndFocus(
             String binaryName,
             SourceTarget sourceTarget,
@@ -340,6 +355,13 @@ public final class CompanionAppClient implements AutoCloseable {
                 return;
             }
             attempt.ready.complete(null);
+        });
+        transport.getMessageBus().listenAlways(InspectRequestMessage.class, message -> {
+            if (!attempt.authenticated()) {
+                failSession(attempt, "Inspection requested before authentication", null);
+                return;
+            }
+            inspectionHandler.accept(message.value());
         });
         transport.getMessageBus().listenAlways(ServerSourceRequestMessage.class, message -> {
             if (!attempt.authenticated()) {

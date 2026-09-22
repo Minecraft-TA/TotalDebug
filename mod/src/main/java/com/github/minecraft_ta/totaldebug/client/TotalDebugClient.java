@@ -10,6 +10,7 @@ import com.github.minecraft_ta.totaldebug.TotalDebug;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ServerManifestMessage;
 import com.github.minecraft_ta.totaldebug.network.ServerSourceRequestPayload;
 import net.minecraft.client.Minecraft;
+import com.github.minecraft_ta.totaldebug.client.inspection.ClientBlockInspection;
 
 import java.nio.file.Path;
 import java.util.Objects;
@@ -24,6 +25,7 @@ public final class TotalDebugClient {
     private final OpenCodeOperation openCode;
     private final CodeViewInput codeViewInput;
     private final ClientScriptService scripts;
+    private final ClientBlockInspection inspections;
 
     private TotalDebugClient(Path gameDirectory) {
         Path totalDebugDirectory = gameDirectory
@@ -55,12 +57,16 @@ public final class TotalDebugClient {
                 TotalDebugClient.this.codeOpen.focusCompanion();
             }
         });
-        this.codeViewInput = new CodeViewInput(this::openOrFocus);
+        this.inspections = new ClientBlockInspection(companionApp, totalDebugDirectory);
+        this.codeViewInput = new CodeViewInput(this::openOrFocus, inspections::open);
+        companionApp.setInspectionHandler(inspections::request);
         this.scripts = new ClientScriptService(companionApp, TotalDebug.get().tickTasks());
-        TotalDebug.get().network().installForwardedCompanionReceiver(this.scripts::handleForwardedPayload);
+        TotalDebug.get().network().installForwardedCompanionReceiver(payload -> {
+            if (!inspections.receive(payload)) scripts.handleForwardedPayload(payload);
+        });
         companionApp.setScriptRequestHandler(this.scripts::handleRunRequest);
         companionApp.setStopScriptHandler(this.scripts::stopScript);
-        companionApp.setSessionClosedHandler(this.scripts::close);
+        companionApp.setSessionClosedHandler(() -> { scripts.close(); inspections.cancelPending(); });
         companionApp.startDiscovery(() -> TotalDebugConfig.CLIENT.useCompanionApp.get());
     }
 
@@ -99,5 +105,6 @@ public final class TotalDebugClient {
     public void onServerDisconnect() {
         this.companionApp.acceptServerManifest(ServerManifestMessage.unavailable("Disconnected from the game server"));
         this.scripts.onServerDisconnect();
+        this.inspections.disconnected();
     }
 }

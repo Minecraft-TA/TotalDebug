@@ -1,6 +1,8 @@
 package com.github.minecraft_ta.totaldebug.client.input;
 
 import net.minecraft.client.KeyMapping;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -13,25 +15,36 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Holds the one-press latch for the F6 world and GUI code-view input. */
+/** Handles the one-press F6 latch for block inspection and source navigation. */
 public final class CodeViewInput {
     private static final ScreenItemStackResolver NO_SCREEN_ITEM = (screen, mouseX, mouseY) -> Optional.empty();
 
     private final Consumer<Optional<Class<?>>> openTarget;
     private final AtomicReference<ScreenItemStackResolver> screenItemResolver = new AtomicReference<>(NO_SCREEN_ITEM);
+    private final Consumer<BlockHitResult> inspectBlock;
     private boolean worldKeyWasDown;
     private Screen screenHoldingKey;
 
-    public CodeViewInput(Consumer<Optional<Class<?>>> openTarget) {
+    public CodeViewInput(Consumer<Optional<Class<?>>> openTarget, Consumer<BlockHitResult> inspectBlock) {
+        this.inspectBlock = Objects.requireNonNull(inspectBlock);
         this.openTarget = Objects.requireNonNull(openTarget, "openTarget");
     }
 
     public void onClientTick(Minecraft minecraft, KeyMapping keyMapping) {
-        boolean worldKeyIsDown = minecraft.screen == null && keyMapping.isDown();
-        if (worldKeyIsDown && !this.worldKeyWasDown) {
-            this.openTarget.accept(CodeTargetResolver.resolveWorldTarget(minecraft));
+        if (consumeWorldPress(keyMapping, minecraft.screen == null)) {
+            if (minecraft.level != null && minecraft.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
+                inspectBlock.accept(hit);
+            } else this.openTarget.accept(CodeTargetResolver.resolveWorldTarget(minecraft));
         }
-        this.worldKeyWasDown = worldKeyIsDown;
+    }
+
+    boolean consumeWorldPress(KeyMapping keyMapping, boolean worldActive) {
+        boolean clicked = false;
+        while (keyMapping.consumeClick()) clicked = true;
+        boolean held = worldActive && keyMapping.isDown();
+        boolean pressed = worldActive && (clicked || held) && !this.worldKeyWasDown;
+        this.worldKeyWasDown = held;
+        return pressed;
     }
 
     public void onScreenKeyPressed(

@@ -1,5 +1,8 @@
 package com.github.minecraft_ta.totalDebugCompanion.ui.views;
 
+import com.github.minecraft_ta.totalDebugCompanion.inspection.WorldInspectionService;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
+
 import com.github.minecraft_ta.totalDebugCompanion.ui.components.FlatIconButton;
 import com.github.minecraft_ta.totalDebugCompanion.ui.PopupElements;
 import com.github.minecraft_ta.totalDebugCompanion.ui.PopupChrome;
@@ -98,10 +101,19 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
     private final FrameNavigation frameNavigation;
     private final ProjectControls projects;
     private boolean gameConnected;
+    private final WorldInspectionService inspections;
+    private BlockInspectorWindow blockInspector;
+
+    @Override public void inspectBlock(BlockTarget target) {
+        if (blockInspector == null) blockInspector = new BlockInspectorWindow(this, inspections, editorContext());
+        blockInspector.inspect(target);
+    }
+
 
     public MainWindow(Supplier<ProjectScope> project, DebuggerSessionController debugger, CodeInsightService insights,
                       ScriptExecutionService scripts, CompanionSession session, NotificationCenter notifications, EditorScriptRunService editorRuns, RuntimeIndexService indexLoader, FrameNavigation frameNavigation, Runnable exit,
-                      ProjectControls projects, Consumer<Boolean> toggleMcp) {
+                      ProjectControls projects, Consumer<Boolean> toggleMcp, WorldInspectionService inspections) {
+        this.inspections = inspections;
         this.projects = projects;
         this.notifications = notifications;
         this.editorRuns = editorRuns;
@@ -263,7 +275,7 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
         refreshActions();
         this.projectSelector.refresh();
     }
-    @Override public void runtimeChanged() { statusBar.refreshContext(); editorTabs.astCache().refreshEnvironment(); navigationService.runtimeChanged(); refreshRuntimeSources(); refreshActions(); }
+    @Override public void runtimeChanged() { statusBar.refreshContext(); if (blockInspector != null) blockInspector.showLast(); editorTabs.astCache().refreshEnvironment(); navigationService.runtimeChanged(); refreshRuntimeSources(); refreshActions(); }
     @Override public void navigate(NavigationTarget target, NavigationService.Activation activation) { navigation().navigate(target, activation); }
     @Override public void focus() { UIUtils.focusWindow(this); }
     @Override public void showError(String title, String message) { JOptionPane.showMessageDialog(this, message, title, JOptionPane.ERROR_MESSAGE); }
@@ -549,6 +561,8 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
     }
 
     private void closeProjectWindows() {
+        if (blockInspector != null) blockInspector.dispose();
+        blockInspector = null;
         for (Window window : getOwnedWindows()) window.dispose();
         if (this.debuggerWindow != null) this.debuggerWindow.dispose();
         if (this.breakpointsWindow != null) this.breakpointsWindow.dispose();
@@ -585,6 +599,7 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
     @Override public void setGameStatus(ServiceStatus status) {
         gameState = status.state();
         gameConnected = status.state() == ServiceStatus.State.AVAILABLE;
+        if (blockInspector != null) blockInspector.setConnected(gameConnected);
         this.statusBar.setGameStatus(status);
         refreshGameIdentity();
         if (!projects.isConnected() && this.snippetExecutions != null) {

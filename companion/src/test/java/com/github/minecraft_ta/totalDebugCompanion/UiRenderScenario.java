@@ -4,6 +4,8 @@ import java.util.Arrays;
 
 /** Stable names for complete Companion UI states rendered by {@link UiDevHarness}. */
 enum UiRenderScenario {
+    INSPECTION("inspection", "Block inspector with inventory and code links"),
+    INSPECTION_STORAGE("inspection-storage", "Block inspector with fluid and energy storage"),
     MAIN("main", "Main window with the code editor selected"),
     NEW_SCRIPT("new-script", "Compact script creation popup with a selected Script type"),
     NEW_SCRIPT_INVALID("new-script-invalid", "Script creation with an invalid name"),

@@ -1,6 +1,7 @@
 package com.github.minecraft_ta.totaldebug.network;
 
 import com.github.minecraft_ta.totaldebug.TotalDebug;
+import com.github.minecraft_ta.totaldebug.inspection.ServerBlockInspection;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -10,7 +11,9 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 public final class TotalDebugNetwork {
-    public static final String PROTOCOL_VERSION = "5";
+    public static final String PROTOCOL_VERSION = "6";
+
+    private final ServerBlockInspection inspections = new ServerBlockInspection();
 
     private final ForwardedCompanionPayloadSink forwardedCompanionPayloads = new ForwardedCompanionPayloadSink();
 
@@ -30,6 +33,8 @@ public final class TotalDebugNetwork {
 
     private void registerPayloads(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION).optional();
+        registrar.playToServer(InspectBlockPayload.TYPE, InspectBlockPayload.STREAM_CODEC,
+                (payload, context) -> inspections.inspect((ServerPlayer) context.player(), payload.request()));
         registrar.playToServer(ServerSourceRequestPayload.TYPE, ServerSourceRequestPayload.STREAM_CODEC,
                 (payload, context) -> TotalDebug.get().serverScripts().requestSource(
                         (ServerPlayer) context.player(), payload.message()));

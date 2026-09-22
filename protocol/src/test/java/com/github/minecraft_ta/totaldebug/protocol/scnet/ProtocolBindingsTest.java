@@ -2,6 +2,10 @@ package com.github.minecraft_ta.totaldebug.protocol.scnet;
 
 import com.github.minecraft_ta.totaldebug.protocol.CompanionProtocol;
 import com.github.minecraft_ta.totaldebug.protocol.GoldenMessages;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionRequest;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionResult;
+import java.util.UUID;
 import com.github.tth05.scnet.Client;
 import com.github.tth05.scnet.IConnectionListener;
 import com.github.tth05.scnet.Server;
@@ -24,6 +28,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Timeout(10)
 class ProtocolBindingsTest {
+    @Test
+    void inspectionSelectionRequestAndResultUseTheRegisteredDirections() throws Exception {
+        try (Server server = endpoint(ProtocolBindings::registerCompanion); Client client = new Client()) {
+            ProtocolBindings.registerMod(client.getMessageProcessor());
+            var selected = new CompletableFuture<InspectTargetMessage>();
+            var requested = new CompletableFuture<InspectRequestMessage>();
+            var completed = new CompletableFuture<InspectionResultMessage>();
+            server.getMessageBus().listenAlways(InspectTargetMessage.class, selected::complete);
+            client.getMessageBus().listenAlways(InspectRequestMessage.class, requested::complete);
+            server.getMessageBus().listenAlways(InspectionResultMessage.class, completed::complete);
+            assertTrue(client.connect(server.getLocalAddress()));
+            var target = new BlockTarget(UUID.randomUUID().toString(), "minecraft:overworld", 1, 64, 2, BlockTarget.Face.UP);
+            client.getMessageProcessor().enqueueMessage(new InspectTargetMessage(target));
+            assertEquals(target, selected.get(5, TimeUnit.SECONDS).value());
+            var request = new InspectionRequest(UUID.randomUUID().toString(), target);
+            server.getMessageProcessor().enqueueMessage(new InspectRequestMessage(request));
+            assertEquals(request, requested.get(5, TimeUnit.SECONDS).value());
+            var result = InspectionResult.failed(request.id(), "The selected chunk is not loaded");
+            client.getMessageProcessor().enqueueMessage(new InspectionResultMessage(result));
+            assertEquals(result, completed.get(5, TimeUnit.SECONDS).value());
+        }
+    }
+
     @Test
     void companionReceivesAChunkedManifestThroughItsRegisteredTransport() throws Exception {
         try (Server server = endpoint(ProtocolBindings::registerCompanion)) {

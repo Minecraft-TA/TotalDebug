@@ -1,6 +1,10 @@
 package com.github.minecraft_ta.totalDebugCompanion.session;
 
 import com.github.minecraft_ta.totaldebug.protocol.CompanionProtocol;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectTargetMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectionResultMessage;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionResult;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ExecutionResultMessage;
 import java.util.function.Consumer;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ProtocolBindings;
@@ -45,6 +49,8 @@ public final class CompanionSession implements AutoCloseable {
     }
 
     public interface Listener {
+        default void inspectBlock(BlockTarget target) {}
+        default void inspectionResult(InspectionResult result) {}
         default void openClass(OpenClassMessage message) { }
 
         default void focusWindow() { }
@@ -197,6 +203,8 @@ public final class CompanionSession implements AutoCloseable {
         this.server.getMessageBus().listenAlways(ServerManifestMessage.class, this.listener::serverManifest);
         this.server.getMessageBus().listenAlways(DebugTargetMessage.class, this.listener::debugTarget);
         this.server.getMessageBus().listenAlways(OpenClassMessage.class, this.listener::openClass);
+        this.server.getMessageBus().listenAlways(InspectTargetMessage.class, message -> listener.inspectBlock(message.value()));
+        this.server.getMessageBus().listenAlways(InspectionResultMessage.class, message -> listener.inspectionResult(message.value()));
         this.server.getMessageBus().listenAlways(FocusWindowMessage.class, message ->
                 SwingUtilities.invokeLater(this.listener::focusWindow));
         this.server.addConnectionListener(new IConnectionListener() {

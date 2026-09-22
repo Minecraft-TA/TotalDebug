@@ -1,5 +1,7 @@
 package com.github.minecraft_ta.totalDebugCompanion;
 
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
+
 import com.github.minecraft_ta.totalDebugCompanion.bytecode.RuntimeSnapshotBytecodeSource;
 import com.github.minecraft_ta.totalDebugCompanion.debugger.DebugEngine;
 import com.github.minecraft_ta.totalDebugCompanion.model.ServiceStatus;
@@ -332,6 +334,7 @@ class ApplicationNavigationTest {
         public void setMcpStatus(ServiceStatus status) { }
         public void setRuntimeIndexStatus(RuntimeIndexService.Status status) { }
         public void navigate(NavigationTarget target, NavigationService.Activation activation) { navigation.complete(target); }
+        public void inspectBlock(BlockTarget target) {}
         public void focus() { }
         public void showError(String title, String message) { fail(title + ": " + message); }
         public void dispose() { }

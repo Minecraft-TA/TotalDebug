@@ -1,6 +1,7 @@
 package com.github.minecraft_ta.totalDebugCompanion.ui;
 
 import com.github.minecraft_ta.totalDebugCompanion.model.ServiceStatus;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.BlockTarget;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationService;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationTarget;
 import com.github.minecraft_ta.totalDebugCompanion.runtime.RuntimeIndexService;
@@ -18,6 +19,7 @@ public interface CompanionUi {
     void setMcpStatus(ServiceStatus status);
     void setRuntimeIndexStatus(RuntimeIndexService.Status status);
     void navigate(NavigationTarget target, NavigationService.Activation activation);
+    void inspectBlock(BlockTarget target);
     void focus();
     void showError(String title, String message);
     void dispose();

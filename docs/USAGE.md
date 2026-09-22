@@ -6,7 +6,7 @@ TotalDebug and Companion support Minecraft 1.21.1, NeoForge 21.1.250 or newer, W
 
 ## Source navigation
 
-Press F6 over a block, entity or inventory item to open its runtime class. Companion provides class and member search, Find Usages, hierarchy navigation and archive resources.
+Press F6 over a block to open Block Inspector. It shows block state and exposed inventory, fluids and energy, with refresh, optional Live updates and class links. F6 over an entity or inventory item still opens its runtime class. `/decompile block` opens block source directly. See the [prototype scope and limits](WORLD_INSPECTOR_PROTOTYPE.md).
 
 Companion stays open when Minecraft exits. With the game's project selected, TotalDebug connects automatically whether Minecraft or Companion starts first, and reconnects after Companion restarts. Discovery watches the local application endpoint files; background connection never launches or focuses Companion or changes its selected project. Cached source, search and reference navigation remain available offline while the referenced archives and Java installation are present.
 
@@ -16,7 +16,7 @@ The index describes selected runtime archives and prepared class files. It does 
 
 Companion remembers one project per Minecraft instance and keeps one selected at a time. Scripts, watches, history and caches remain in that instance's existing `total-debug` directory. Standalone startup reopens the selected project, including cached source access while Minecraft is offline.
 
-F6 or an explicit source-open request from another game selects its project before connecting. An ordinary handshake cannot replace the selected project. Selection uses an authenticated loopback request separate from the occupied game socket; it does not depend on the optional MCP host. Companion protocol 16 requires a matching mod/Companion pair.
+F6 or an explicit source-open request from another game selects its project before connecting. An ordinary handshake cannot replace the selected project. Selection uses an authenticated loopback request separate from the occupied game socket; it does not depend on the optional MCP host. Companion protocol 17 requires a matching mod/Companion pair.
 
 The Game popup provides an icon-only Reconnect action for the selected project. It republishes discovery information and resets the active connection while keeping indexed browsing available. Pending means the authenticated connection has not completed; after 30 seconds without a matching game, the popup reports that timeout and permits another attempt. It does not claim Minecraft crashed. A stale action from another project is rejected. If discovery publication fails before disconnecting, the existing connection remains usable and the failure appears in notifications.
 

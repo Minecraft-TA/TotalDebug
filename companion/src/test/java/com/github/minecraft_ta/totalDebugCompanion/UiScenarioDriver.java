@@ -1,6 +1,8 @@
 package com.github.minecraft_ta.totalDebugCompanion;
 
 import java.io.UncheckedIOException;
+import com.github.minecraft_ta.totalDebugCompanion.ui.views.BlockInspectorPreview;
+import com.github.minecraft_ta.totalDebugCompanion.ui.views.BlockInspectorWindow;
 import java.io.IOException;
 import com.github.minecraft_ta.totalDebugCompanion.debugger.DebugEngine;
 import com.github.minecraft_ta.totalDebugCompanion.jdt.completion.CompletionItem;
@@ -153,6 +155,7 @@ final class UiScenarioDriver {
         expandTree();
         switch (scenario) {
             case MAIN -> selectCodeEditor(context);
+            case INSPECTION, INSPECTION_STORAGE -> context.once("inspection", () -> BlockInspectorPreview.open(mainWindow, scenario == UiRenderScenario.INSPECTION_STORAGE));
             case COMPLETION_MODIFIERS, COMPLETION_CASTS, SIGNATURE_HELP -> {
                 selectCodeEditor(context);
                 var editor = findComponent(mainWindow, RSyntaxTextArea.class);
@@ -610,6 +613,10 @@ final class UiScenarioDriver {
             }
             case DEBUGGER_LOCATION -> mainWindow.getEditorTabs().getSelectedEditor() instanceof CodeView;
             case DEBUGGER -> findShowingWindow(DebuggerWindow.class) != null;
+            case INSPECTION, INSPECTION_STORAGE -> {
+                var window = findShowingWindow(BlockInspectorWindow.class);
+                yield window != null && Boolean.TRUE.equals(window.getRootPane().getClientProperty("inspectionPreviewReady"));
+            }
             case DEBUGGER_FRAMES_MENU -> visibleMenuPopup() != null;
             case DEBUGGER_VALUES_MENU -> visibleMenuPopup() != null;
             case BREAKPOINTS -> findShowingWindow(BreakpointsWindow.class) != null;
@@ -1006,6 +1013,14 @@ final class UiScenarioDriver {
 
     private void capture(Path target) throws Exception {
         Files.createDirectories(target.toAbsolutePath().getParent());
+        var inspector = findShowingWindow(BlockInspectorWindow.class);
+        if (inspector != null) {
+            var capture = new BufferedImage(inspector.getWidth(), inspector.getHeight(), BufferedImage.TYPE_INT_ARGB);
+            var painter = capture.createGraphics(); inspector.paintAll(painter); painter.dispose();
+            ImageIO.write(capture, "png", target.toFile());
+            System.out.println("UI screenshot: " + target.toAbsolutePath());
+            return;
+        }
         BufferedImage image = new BufferedImage(
                 mainWindow.getWidth(),
                 mainWindow.getHeight(),
