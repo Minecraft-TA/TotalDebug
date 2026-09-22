@@ -20,6 +20,7 @@ final class ServerScriptLifecycleEvents {
     static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             TotalDebug.get().serverScripts().removePlayer(player);
+            TotalDebug.get().serverInspections().removePlayer(player);
         }
     }
 }

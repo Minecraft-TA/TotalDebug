@@ -56,6 +56,9 @@ public final class TotalDebugConfig {
     public static final class Server {
         public final ModConfigSpec.BooleanValue enableScripts;
         public final ModConfigSpec.BooleanValue enableScriptsOnlyForOp;
+        public final ModConfigSpec.BooleanValue enableInspection;
+        public final ModConfigSpec.BooleanValue inspectionOnlyForOp;
+        public final ModConfigSpec.BooleanValue probeTransfers;
 
         private Server(ModConfigSpec.Builder builder) {
             builder.push("scripts");
@@ -65,6 +68,24 @@ public final class TotalDebugConfig {
             this.enableScriptsOnlyForOp = builder
                     .comment("Require server operator permission for players that execute TotalDebug scripts.")
                     .define("enableScriptsOnlyForOp", true);
+            builder.pop();
+
+            builder.push("inspection");
+            this.enableInspection = builder
+                    .comment("Allow players to inspect blocks, entities and items through TotalDebug Companion.")
+                    .define("enableInspection", true);
+            this.inspectionOnlyForOp = builder
+                    .comment(
+                            "Require server operator permission for inspection. Inspection can reveal the contents of",
+                            "any loaded container. The single-player owner and LAN host are always allowed."
+                    )
+                    .define("inspectionOnlyForOp", true);
+            this.probeTransfers = builder
+                    .comment(
+                            "Check item, fluid and energy transfers by simulating them through capabilities.",
+                            "Disable if a modded handler changes state during simulation."
+                    )
+                    .define("probeTransfers", true);
             builder.pop();
         }
     }

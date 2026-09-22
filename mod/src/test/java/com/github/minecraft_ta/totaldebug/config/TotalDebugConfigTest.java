@@ -12,6 +12,9 @@ class TotalDebugConfigTest {
         assertTrue(TotalDebugConfig.CLIENT.companionDevelopmentJar.getDefault().isEmpty());
         assertFalse(TotalDebugConfig.SERVER.enableScripts.getDefault());
         assertTrue(TotalDebugConfig.SERVER.enableScriptsOnlyForOp.getDefault());
+        assertTrue(TotalDebugConfig.SERVER.enableInspection.getDefault());
+        assertTrue(TotalDebugConfig.SERVER.inspectionOnlyForOp.getDefault());
+        assertTrue(TotalDebugConfig.SERVER.probeTransfers.getDefault());
     }
 
 }

@@ -6,6 +6,7 @@ import com.github.minecraft_ta.totaldebug.network.TotalDebugNetwork;
 import com.github.minecraft_ta.totaldebug.runtime.PreparedRuntimeSources;
 import com.github.minecraft_ta.totaldebug.runtime.RuntimeSourceInventory;
 import com.github.minecraft_ta.totaldebug.runtime.RuntimeSourceMaterializer;
+import com.github.minecraft_ta.totaldebug.server.inspection.ServerInspectionService;
 import com.github.minecraft_ta.totaldebug.server.script.ServerScriptService;
 import com.github.minecraft_ta.totaldebug.tick.TickTaskScheduler;
 import io.github.classgraph.ClassGraph;
@@ -31,6 +32,7 @@ public final class TotalDebug {
     private final TickTaskScheduler tickTaskScheduler;
     private final TotalDebugNetwork network;
     private final ServerScriptService serverScripts;
+    private final ServerInspectionService serverInspections;
     private List<RuntimeSourceInventory.Source> runtimeSourceInputs;
 
     public TotalDebug(IEventBus modEventBus, ModContainer modContainer) {
@@ -46,6 +48,7 @@ public final class TotalDebug {
                 .toString();
         this.tickTaskScheduler = new TickTaskScheduler();
         this.serverScripts = new ServerScriptService(this.tickTaskScheduler);
+        this.serverInspections = new ServerInspectionService(this.tickTaskScheduler);
         this.network = new TotalDebugNetwork(Objects.requireNonNull(modEventBus, "modEventBus"));
         TotalDebugConfig.register(modContainer);
 
@@ -73,6 +76,10 @@ public final class TotalDebug {
 
     public ServerScriptService serverScripts() {
         return this.serverScripts;
+    }
+
+    public ServerInspectionService serverInspections() {
+        return this.serverInspections;
     }
 
     public synchronized PreparedRuntimeSources runtimeSources() throws IOException {

@@ -17,6 +17,11 @@ import com.github.minecraft_ta.totaldebug.protocol.scnet.ReadyMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.DebugTargetMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.OpenClassMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.FocusWindowMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectRequestMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectTargetMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectionResultMessage;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionResult;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.SubjectRef;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.RunScriptMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ServerManifestMessage;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ServerSourceRequestMessage;
@@ -105,6 +110,10 @@ public final class CompanionAppClient implements AutoCloseable {
             "Ignoring companion stop-script request {} because no handler is installed",
             scriptId
     );
+    private volatile Consumer<InspectRequestMessage> inspectRequestHandler = message -> send(new InspectionResultMessage(
+            message.requestId(),
+            InspectionResult.of(InspectionResult.Status.FAILED, "Inspection is not available in this game session")
+    ));
     private volatile Runnable sessionClosedHandler = () -> { };
     private volatile Consumer<CompanionStartupProgress> progressListener = progress -> { };
     private volatile boolean closing;
@@ -223,6 +232,10 @@ public final class CompanionAppClient implements AutoCloseable {
         this.stopScriptHandler = Objects.requireNonNull(handler, "handler");
     }
 
+    public void setInspectRequestHandler(Consumer<InspectRequestMessage> handler) {
+        this.inspectRequestHandler = Objects.requireNonNull(handler, "handler");
+    }
+
     public void setSessionClosedHandler(Runnable handler) {
         this.sessionClosedHandler = Objects.requireNonNull(handler, "handler");
     }
@@ -280,6 +293,24 @@ public final class CompanionAppClient implements AutoCloseable {
             return;
         }
         send(new ExecutionResultMessage(scriptId, result));
+    }
+
+    /** Sends one encoded inspection result to Companion, if the session is authenticated. */
+    public void sendInspectionResult(int requestId, String json) {
+        if (!isAuthenticated()) {
+            TotalDebug.LOGGER.debug("Discarding inspection result {} because the session is not authenticated", requestId);
+            return;
+        }
+        send(new InspectionResultMessage(requestId, json));
+    }
+
+    /** Connects or starts Companion, then asks it to inspect a subject in the foreground. */
+    public synchronized void inspectAndFocus(SubjectRef subject, String focus, Runnable beforeTransfer)
+            throws IOException {
+        Objects.requireNonNull(subject, "subject");
+        Objects.requireNonNull(beforeTransfer, "beforeTransfer");
+        ensureConnectedAndReady();
+        transferForeground(beforeTransfer, () -> send(new InspectTargetMessage(subject, focus)));
     }
 
     public synchronized void openClassAndFocus(
@@ -360,6 +391,13 @@ public final class CompanionAppClient implements AutoCloseable {
                 return;
             }
             this.scriptRequestHandler.accept(message);
+        });
+        transport.getMessageBus().listenAlways(InspectRequestMessage.class, message -> {
+            if (!attempt.authenticated()) {
+                failSession(attempt, "Companion sent an inspection request before authentication", null);
+                return;
+            }
+            this.inspectRequestHandler.accept(message);
         });
         transport.getMessageBus().listenAlways(StopScriptMessage.class, message -> {
             if (!attempt.authenticated()) {
