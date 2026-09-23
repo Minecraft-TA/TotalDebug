@@ -8,7 +8,7 @@ The collage uses the current UI to illustrate a breakpoint in FurnaceBlock, its 
 
 ## Explore the runtime
 
-Open a block, entity or item from Minecraft with F6, then navigate its decompiled source. Companion includes class and member search, Find Usages, type hierarchies, editor completion and archive resource previews.
+Inspect a block, entity or item from Minecraft with F6, or open a class with `/decompile`, then navigate its decompiled source. Companion includes class and member search, Find Usages, type hierarchies, editor completion and archive resource previews.
 
 The workspace remains open when Minecraft exits. Source browsing and indexed navigation work offline while the runtime archives and Java installation remain available. Instances without a saved runtime expose their mod archives and build a local index automatically. Execution requires a connected game.
 

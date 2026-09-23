@@ -24,10 +24,14 @@ import com.github.minecraft_ta.totalDebugCompanion.util.UIUtils;
 import com.github.minecraft_ta.totalDebugCompanion.Icons;
 import com.github.minecraft_ta.totalDebugCompanion.debugger.DebugEngine;
 import com.github.minecraft_ta.totalDebugCompanion.debugger.DebuggerSessionController;
+import com.github.minecraft_ta.totalDebugCompanion.model.InspectionView;
 import com.github.minecraft_ta.totalDebugCompanion.model.ServiceStatus;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationService;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationTarget;
 import com.github.minecraft_ta.totalDebugCompanion.script.SnippetExecutionService;
+import com.github.minecraft_ta.totalDebugCompanion.inspection.WorldInspectionService;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectRequestMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectionResultMessage;
 import com.github.minecraft_ta.totalDebugCompanion.ui.components.global.EditorTabs;
 import com.github.minecraft_ta.totalDebugCompanion.ui.components.global.ApplicationStatusBar;
 import com.github.minecraft_ta.totalDebugCompanion.ui.views.debugger.BreakpointsWindow;
@@ -81,6 +85,8 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
     private BreakpointsWindow breakpointsWindow;
     private EvaluateExpressionWindow evaluateExpressionWindow;
     private SnippetExecutionService snippetExecutions;
+    private WorldInspectionService worldInspections;
+    private ProjectScope worldInspectionsProject;
     private final DebuggerSessionController.Listener debuggerListener;
 
     private long lastShiftReleasedTime = 0;
@@ -269,7 +275,24 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
     @Override public void showError(String title, String message) { JOptionPane.showMessageDialog(this, message, title, JOptionPane.ERROR_MESSAGE); }
 
     public EditorContext editorContext() {
-        return new EditorContext(editorTabs.astCache(), editorTabs.analysisExecutor(), this, project.get(), insights, debugger, navigation(), scripts, notifications, editorRuns, this::showDebuggerValue);
+        return new EditorContext(editorTabs.astCache(), editorTabs.analysisExecutor(), this, project.get(), insights, debugger, navigation(), scripts, notifications, editorRuns, this::showDebuggerValue,
+                worldInspections());
+    }
+
+    /** The inspection service of the open project, created with the project's first inspection view. */
+    private synchronized WorldInspectionService worldInspections() {
+        ProjectScope scope = project.get();
+        if (scope == null) return null;
+        if (this.worldInspections == null || this.worldInspectionsProject != scope) {
+            if (this.worldInspections != null) this.worldInspections.close();
+            this.worldInspectionsProject = scope;
+            this.worldInspections = new WorldInspectionService(new WorldInspectionService.Transport() {
+                @Override public boolean send(InspectRequestMessage message) { return session.send(message); }
+                @Override public void addResultListener(Consumer<InspectionResultMessage> listener) { session.addInspectionResultListener(listener); }
+                @Override public void removeResultListener(Consumer<InspectionResultMessage> listener) { session.removeInspectionResultListener(listener); }
+            }, scope, projects::isConnected);
+        }
+        return this.worldInspections;
     }
 
     private String notificationUnavailable(Source source) {
@@ -555,6 +578,11 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
         if (this.evaluateExpressionWindow != null) this.evaluateExpressionWindow.dispose();
         if (this.searchEverywherePopup != null) this.searchEverywherePopup.dispose();
         if (this.snippetExecutions != null) this.snippetExecutions.close();
+        synchronized (this) {
+            if (this.worldInspections != null) this.worldInspections.close();
+            this.worldInspections = null;
+            this.worldInspectionsProject = null;
+        }
         this.debuggerWindow = null;
         this.breakpointsWindow = null;
         this.evaluateExpressionWindow = null;
@@ -590,6 +618,14 @@ public class MainWindow extends JFrame implements AWTEventListener, CompanionUi 
         if (!projects.isConnected() && this.snippetExecutions != null) {
             this.snippetExecutions.runtimeDisconnected();
         }
+        WorldInspectionService inspections;
+        synchronized (this) { inspections = this.worldInspections; }
+        if (!projects.isConnected() && inspections != null) {
+            inspections.runtimeDisconnected();
+        }
+        editorTabs.editors().forEach(editor -> {
+            if (editor instanceof InspectionView view) view.connectionChanged(projects.isConnected());
+        });
         refreshActions();
     }
 

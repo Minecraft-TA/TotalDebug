@@ -51,7 +51,11 @@ enum UiRenderScenario {
     USAGES_MENU("usages-menu", "Find Usages with the keyboard context menu open"),
     SETTINGS("settings", "Settings controls"),
     SERVICE_STATUS("service-status", "Published Game and MCP states with the MCP detail popup"),
-    INDEXING("indexing", "Runtime index activity in the status bar");
+    INDEXING("indexing", "Runtime index activity in the status bar"),
+    INSPECTION_MACHINE("inspection-machine", "Blocked furnace with its diagnosis, evidence, slots and faces"),
+    INSPECTION_BASELINE("inspection-baseline", "Hopper inspection marking changes since a baseline"),
+    INSPECTION_STACK("inspection-stack", "Stack differences from its item's default components"),
+    INSPECTION_COMPARE("inspection-compare", "Two hoppers compared, listing only their differences");
 
     private final String id;
     private final String description;

@@ -3,6 +3,7 @@ package com.github.minecraft_ta.totalDebugCompanion.navigation;
 import com.github.minecraft_ta.totalDebugCompanion.bytecode.reference.ReferenceQuery;
 import com.github.minecraft_ta.totalDebugCompanion.bytecode.reference.ReferenceUsage;
 import com.github.minecraft_ta.totalDebugCompanion.jdt.symbol.CodeSymbol;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.SubjectRef;
 
 import java.nio.file.Path;
 import java.util.Objects;
@@ -21,7 +22,9 @@ public sealed interface NavigationTarget permits
         NavigationTarget.SymbolUsages,
         NavigationTarget.LiteralUsages,
         NavigationTarget.RuntimePackage,
-        NavigationTarget.ModuleSearch {
+        NavigationTarget.ModuleSearch,
+        NavigationTarget.WorldSubject,
+        NavigationTarget.WorldComparison {
 
     record RuntimeClass(String binaryName) implements NavigationTarget {
         public RuntimeClass {
@@ -116,6 +119,26 @@ public sealed interface NavigationTarget permits
                 throw new IllegalArgumentException("moduleIds must not contain blank IDs");
             }
             query = Objects.requireNonNullElse(query, "");
+        }
+    }
+
+    /** An inspection of something in the connected game. {@code focus} names a part to select, such as a face. */
+    record WorldSubject(SubjectRef subject, String focus) implements NavigationTarget {
+        public WorldSubject {
+            Objects.requireNonNull(subject, "subject");
+            focus = Objects.requireNonNullElse(focus, "");
+        }
+
+        public WorldSubject(SubjectRef subject) {
+            this(subject, "");
+        }
+    }
+
+    /** A side-by-side comparison of two inspected subjects. */
+    record WorldComparison(SubjectRef left, SubjectRef right) implements NavigationTarget {
+        public WorldComparison {
+            Objects.requireNonNull(left, "left");
+            Objects.requireNonNull(right, "right");
         }
     }
 

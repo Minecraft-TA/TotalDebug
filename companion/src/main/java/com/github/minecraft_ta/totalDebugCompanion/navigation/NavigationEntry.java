@@ -28,6 +28,8 @@ record NavigationEntry(
             case NavigationTarget.LocalDirectory ignored -> false;
             case NavigationTarget.ArchiveEntry ignored -> false;
             case NavigationTarget.ArchiveDirectory ignored -> false;
+            case NavigationTarget.WorldSubject ignored -> false;
+            case NavigationTarget.WorldComparison ignored -> false;
             default -> true;
         };
     }

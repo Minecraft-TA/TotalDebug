@@ -36,6 +36,18 @@ import com.github.minecraft_ta.totalDebugCompanion.ui.views.EvaluateExpressionWi
 import com.github.minecraft_ta.totalDebugCompanion.ui.views.HierarchyPreviewPopup;
 import com.github.minecraft_ta.totalDebugCompanion.ui.views.ImplementationChooserPopup;
 import com.github.minecraft_ta.totalDebugCompanion.ui.views.MainWindow;
+import com.github.minecraft_ta.totalDebugCompanion.inspection.InspectionFixtures;
+import com.github.minecraft_ta.totalDebugCompanion.model.InspectionCompareView;
+import com.github.minecraft_ta.totalDebugCompanion.model.InspectionView;
+import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationService;
+import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationTarget;
+import com.github.minecraft_ta.totalDebugCompanion.ui.components.inspection.ComparisonPanel;
+import com.github.minecraft_ta.totalDebugCompanion.inspection.InspectionDiff;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.Inspection;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.InspectionResult;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.SubjectRef;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import com.github.minecraft_ta.totalDebugCompanion.ui.views.PrismInstancePicker;
 import com.github.minecraft_ta.totalDebugCompanion.ui.views.SearchEverywherePopup;
 import com.github.minecraft_ta.totalDebugCompanion.ui.views.SettingsWindow;
@@ -517,6 +529,8 @@ final class UiScenarioDriver {
                 });
             }
             case SERVICE_STATUS -> advanceServiceStatus(context);
+            case INSPECTION_MACHINE, INSPECTION_BASELINE, INSPECTION_STACK -> advanceInspection(scenario, context);
+            case INSPECTION_COMPARE -> advanceInspectionCompare(context);
             case INDEXING -> {
                 selectCodeEditor(context);
                 context.once("indexing", () -> mainWindow.setRuntimeIndexStatus(
@@ -658,7 +672,68 @@ final class UiScenarioDriver {
                     && findButton(mainWindow, "Game: Connected") != null
                     && findButton(mainWindow, "MCP: Listening") != null;
             case INDEXING -> findLabelContaining(mainWindow, "Building class index") != null;
+            case INSPECTION_MACHINE, INSPECTION_BASELINE, INSPECTION_STACK ->
+                    context.completedActions.contains("inspection-shown");
+            case INSPECTION_COMPARE -> context.completedActions.contains("comparison-shown");
         };
+    }
+
+    private void advanceInspection(UiRenderScenario scenario, ScenarioContext context) {
+        SubjectRef subject = switch (scenario) {
+            case INSPECTION_MACHINE -> InspectionFixtures.FURNACE;
+            case INSPECTION_BASELINE -> InspectionFixtures.HOPPER;
+            default -> new SubjectRef.BlockSlotStack(InspectionFixtures.FURNACE_AT, 2);
+        };
+        String focus = scenario == UiRenderScenario.INSPECTION_MACHINE ? "down" : "";
+        context.once("open-inspection", () -> mainWindow.navigation()
+                .navigate(new NavigationTarget.WorldSubject(subject, focus), NavigationService.Activation.KEEP_CURRENT_WINDOW));
+        if (!(mainWindow.getEditorTabs().getSelectedEditor() instanceof InspectionView view)
+                || !view.subject().equals(subject)) {
+            return;
+        }
+        context.once("inspection-shown", () -> {
+            switch (scenario) {
+                case INSPECTION_MACHINE -> accept(view, InspectionFixtures.furnaceBlocked());
+                case INSPECTION_BASELINE -> {
+                    accept(view, InspectionFixtures.hopperBlocked(1200, 0));
+                    view.toggleBaseline();
+                    accept(view, InspectionFixtures.hopperBlocked(1300, 7));
+                }
+                default -> accept(view, InspectionFixtures.stack(subject, "Special", 10, "Special"));
+            }
+            view.reveal(focus);
+        });
+    }
+
+    private void advanceInspectionCompare(ScenarioContext context) {
+        context.once("open-comparison", () -> mainWindow.navigation().navigate(new NavigationTarget.WorldComparison(
+                InspectionFixtures.HOPPER, InspectionFixtures.WORKING_HOPPER), NavigationService.Activation.KEEP_CURRENT_WINDOW));
+        if (!(mainWindow.getEditorTabs().getSelectedEditor() instanceof InspectionCompareView view)) {
+            return;
+        }
+        context.once("comparison-shown", () -> {
+            var left = InspectionFixtures.hopperBlocked(1200, 0);
+            var right = InspectionFixtures.hopperWorking();
+            try {
+                Field panel = InspectionCompareView.class.getDeclaredField("panel");
+                panel.setAccessible(true);
+                ((ComparisonPanel) panel.get(view)).showComparison(left, right,
+                        InspectionDiff.compare(left, right, InspectionDiff.Options.COMPARE));
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException(failure);
+            }
+        });
+    }
+
+    /** Shows a fixture as if the game had answered; the harness has no connected game. */
+    private static void accept(InspectionView view, Inspection inspection) {
+        try {
+            Method accept = InspectionView.class.getDeclaredMethod("accept", InspectionResult.class);
+            accept.setAccessible(true);
+            accept.invoke(view, InspectionResult.ok(inspection));
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
+        }
     }
 
     private void advanceTabHover(ScenarioContext context) {

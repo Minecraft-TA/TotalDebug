@@ -11,6 +11,8 @@ import com.github.minecraft_ta.totalDebugCompanion.decompile.DecompiledSource;
 import com.github.minecraft_ta.totalDebugCompanion.model.CodeView;
 import com.github.minecraft_ta.totalDebugCompanion.model.LiteralUsagesView;
 import com.github.minecraft_ta.totalDebugCompanion.model.IEditorPanel;
+import com.github.minecraft_ta.totalDebugCompanion.model.InspectionCompareView;
+import com.github.minecraft_ta.totalDebugCompanion.model.InspectionView;
 import com.github.minecraft_ta.totalDebugCompanion.model.ResourceView;
 import com.github.minecraft_ta.totalDebugCompanion.model.ScriptView;
 import com.github.minecraft_ta.totalDebugCompanion.model.UsagesView;
@@ -29,6 +31,7 @@ import javax.swing.SwingUtilities;
 import java.awt.event.ActionEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -180,6 +183,16 @@ public final class NavigationService {
         editors.get().notifications().publish(Severity.ERROR, message, "", Source.capture(project, "Navigation", null));
     }
 
+    /** The open editors, in tab order. */
+    public List<IEditorPanel> openEditors() {
+        return this.tabs.editors();
+    }
+
+    /** Re-reads every tab's title after an editor learned what it shows. */
+    public void refreshEditorTitles() {
+        UIUtils.onEdt(this.tabs::refreshEditorTitles);
+    }
+
     public Action backAction() {
         return this.backAction;
     }
@@ -271,6 +284,16 @@ public final class NavigationService {
                     this.window.openSearchEverywhere(search);
                     return CompletableFuture.completedFuture(null);
                 }, Activation.KEEP_CURRENT_WINDOW);
+                case NavigationTarget.WorldSubject world -> dispatchNavigation(() -> this.tabs.focusOrCreateIfAbsent(
+                        InspectionView.class,
+                        view -> view.subject().equals(world.subject()),
+                        () -> new InspectionView(editors.get(), world.subject(), world.focus())
+                ).thenAccept(view -> view.reveal(world.focus())), activation);
+                case NavigationTarget.WorldComparison comparison -> dispatchNavigation(() -> this.tabs.focusOrCreateIfAbsent(
+                        InspectionCompareView.class,
+                        view -> view.left().equals(comparison.left()) && view.right().equals(comparison.right()),
+                        () -> new InspectionCompareView(editors.get(), comparison.left(), comparison.right())
+                ).thenApply(ignored -> null), activation);
             };
         } catch (RuntimeException failure) {
             navigation = CompletableFuture.failedFuture(failure);
@@ -424,6 +447,10 @@ public final class NavigationService {
         }
         if (requested.equals(editorTarget)) {
             return true;
+        }
+        if (requested instanceof NavigationTarget.WorldSubject world
+                && editorTarget instanceof NavigationTarget.WorldSubject editorWorld) {
+            return world.subject().equals(editorWorld.subject());
         }
         if (!(editorTarget instanceof NavigationTarget.RuntimeClass(String binaryName))) {
             return false;
@@ -697,6 +724,9 @@ public final class NavigationService {
             case NavigationTarget.LiteralUsages usages -> '"' + usages.literal() + '"';
             case NavigationTarget.RuntimePackage runtimePackage -> runtimePackage.packageName();
             case NavigationTarget.ModuleSearch ignored -> "Search Everywhere";
+            case NavigationTarget.WorldSubject world -> world.subject().format();
+            case NavigationTarget.WorldComparison comparison ->
+                    comparison.left().format() + " and " + comparison.right().format();
         };
     }
 

@@ -12,6 +12,9 @@ Completion modifier/visibility icons (`finalMark`, `staticMark`, `accessPrivate`
 rounded outer edge without an extra gap or halo.
 They retain the upstream Apache 2.0 notice and light/dark palette.
 
+`inspect` (a block outline) and `compare` (two panes) are original drawings for world inspection. They use the same
+stroke colors and weight as the neighboring `expui` icons.
+
 Each icon ships as a light/dark pair, `<name>.svg` and `<name>_dark.svg`. That is FlatLaf's
 convention: a single `FlatSVGIcon` resolves the `_dark` sibling on its own when the active look and
 feel is dark, and re-resolves it when the theme changes - which is what lets the shared constants in

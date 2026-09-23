@@ -26,6 +26,8 @@ import com.github.minecraft_ta.totalDebugCompanion.mcp.CodeModeJobService;
 import com.github.minecraft_ta.totalDebugCompanion.script.ScriptCompilationService;
 import com.github.minecraft_ta.totalDebugCompanion.script.ScriptExecutionService;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.OpenClassMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectTargetMessage;
+import com.github.minecraft_ta.totaldebug.protocol.inspection.SubjectRef;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.StopScriptMessage;
 import com.github.minecraft_ta.totalDebugCompanion.mcp.CompanionMcpServer;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.DebugTargetMessage;
@@ -148,6 +150,17 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
             session = new CompanionSession(token, this::attachSelectedProfile, new CompanionSession.Listener() {
                 @Override public void openClass(OpenClassMessage message) {
                     CompanionApplication.this.openClass(message.binaryName(), message.targetType(), message.targetIdentifier());
+                }
+                @Override public void inspectTarget(InspectTargetMessage message) {
+                    SubjectRef subject;
+                    try {
+                        subject = message.subject();
+                    } catch (IllegalArgumentException invalid) {
+                        notifications.publish(Severity.ERROR, "Invalid inspection target", invalid.getMessage(),
+                                Source.capture(current, "Inspection", null));
+                        return;
+                    }
+                    CompanionApplication.this.inspect(subject, message.focus());
                 }
                 @Override public void focusWindow() { CompanionApplication.this.focusWindow(); }
                 @Override
@@ -1087,6 +1100,23 @@ public final class CompanionApplication implements AutoCloseable, ProjectControl
                 NavigationTargets.fromClassOpen(binaryName, targetType, targetIdentifier),
                 NavigationService.Activation.ACTIVATE_WINDOW
         );
+    }
+
+    /** Opens an inspection. Unlike class navigation it does not wait for the runtime class index. */
+    public void inspect(SubjectRef subject, String focus) {
+        NavigationTarget target = new NavigationTarget.WorldSubject(subject, focus);
+        NavigationService.Activation activation = NavigationService.Activation.ACTIVATE_WINDOW;
+        CompanionUi view;
+        ProjectScope scope;
+        synchronized (lifecycleLock) {
+            scope = current;
+            if (closed || switching || scope == null || !scope.isActive()) return;
+            view = ui;
+            if (view == null) { scope.queueNavigation(target, activation); return; }
+        }
+        SwingUtilities.invokeLater(() -> {
+            if (ui == view && current == scope && scope.isActive()) view.navigate(target, activation);
+        });
     }
 
     private void openOrQueue(NavigationTarget target, NavigationService.Activation activation) {

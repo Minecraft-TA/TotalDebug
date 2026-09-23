@@ -2,6 +2,8 @@ package com.github.minecraft_ta.totalDebugCompanion.session;
 
 import com.github.minecraft_ta.totaldebug.protocol.CompanionProtocol;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ExecutionResultMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectTargetMessage;
+import com.github.minecraft_ta.totaldebug.protocol.scnet.InspectionResultMessage;
 import java.util.function.Consumer;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ProtocolBindings;
 import com.github.minecraft_ta.totaldebug.storage.CompanionSessionDescriptor;
@@ -46,6 +48,8 @@ public final class CompanionSession implements AutoCloseable {
 
     public interface Listener {
         default void openClass(OpenClassMessage message) { }
+
+        default void inspectTarget(InspectTargetMessage message) { }
 
         default void focusWindow() { }
 
@@ -125,6 +129,14 @@ public final class CompanionSession implements AutoCloseable {
         this.server.getMessageBus().unregister(ExecutionResultMessage.class, listener);
     }
 
+    public void addInspectionResultListener(Consumer<InspectionResultMessage> listener) {
+        this.server.getMessageBus().listenAlways(InspectionResultMessage.class, listener, listener);
+    }
+
+    public void removeInspectionResultListener(Consumer<InspectionResultMessage> listener) {
+        this.server.getMessageBus().unregister(InspectionResultMessage.class, listener);
+    }
+
     public void setProjectSelectionHandler(AttachmentHandler handler) {
         if (this.projectSelections != null) throw new IllegalStateException("Session is already published");
         this.projectSelectionHandler = Objects.requireNonNull(handler);
@@ -197,6 +209,7 @@ public final class CompanionSession implements AutoCloseable {
         this.server.getMessageBus().listenAlways(ServerManifestMessage.class, this.listener::serverManifest);
         this.server.getMessageBus().listenAlways(DebugTargetMessage.class, this.listener::debugTarget);
         this.server.getMessageBus().listenAlways(OpenClassMessage.class, this.listener::openClass);
+        this.server.getMessageBus().listenAlways(InspectTargetMessage.class, this.listener::inspectTarget);
         this.server.getMessageBus().listenAlways(FocusWindowMessage.class, message ->
                 SwingUtilities.invokeLater(this.listener::focusWindow));
         this.server.addConnectionListener(new IConnectionListener() {

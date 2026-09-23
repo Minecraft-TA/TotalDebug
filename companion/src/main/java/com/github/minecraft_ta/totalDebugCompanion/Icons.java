@@ -108,6 +108,8 @@ public class Icons {
     public static final FlatSVGIcon ADD_TO_WATCH = new FlatSVGIcon("icons/addToWatch.svg");
     public static final FlatSVGIcon WATCH = new FlatSVGIcon("icons/watch.svg");
     public static final FlatSVGIcon EVALUATE_EXPRESSION = new FlatSVGIcon("icons/evaluateExpression.svg");
+    public static final FlatSVGIcon INSPECT = new FlatSVGIcon("icons/inspect.svg");
+    public static final FlatSVGIcon COMPARE = new FlatSVGIcon("icons/compare.svg");
 
 
     public static final FlatSVGIcon SEARCH_ICON = new FlatSVGIcon("icons/search.svg");
