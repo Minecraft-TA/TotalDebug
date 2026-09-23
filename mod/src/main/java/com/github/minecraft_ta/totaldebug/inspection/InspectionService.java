@@ -86,7 +86,7 @@ public final class InspectionService {
             case ResolvedSubject.Stack stack -> stack.level();
             default -> null;
         };
-        return level == null ? access.player().level() : level;
+        return level == null ? access.contextLevel() : level;
     }
 
     private static Object rawObject(ResolvedSubject subject) {

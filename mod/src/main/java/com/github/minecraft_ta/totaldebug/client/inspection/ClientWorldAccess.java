@@ -40,6 +40,11 @@ final class ClientWorldAccess implements WorldAccess {
     }
 
     @Override
+    public Level contextLevel() {
+        return this.level;
+    }
+
+    @Override
     public Entity entity(UUID uuid) {
         for (Entity entity : this.level.entitiesForRendering()) {
             if (entity.getUUID().equals(uuid)) {

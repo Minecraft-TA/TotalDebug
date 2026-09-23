@@ -281,8 +281,41 @@ final class BlockProviders {
                         faceLink).ifPresent(faces::add);
             }
             InspectionSink.AspectBuilder aspect = sink.aspect(VanillaFacts.AUTOMATION, "Automation", Presentation.FACES);
-            faces.forEach(aspect::fact);
+            collapseIdenticalSides(faces).forEach(aspect::fact);
         }
+    }
+
+    /**
+     * Many blocks expose the same handler on every side. When all six sides are identical they become one row, so
+     * the list shows only the sides that differ.
+     */
+    static List<Fact> collapseIdenticalSides(List<Fact> faces) {
+        List<Fact> sides = faces.stream().filter(fact -> !fact.key().equals(Exposure.INTERNAL)).toList();
+        if (sides.size() != 6) {
+            return faces;
+        }
+        String first = sideContent(sides.getFirst());
+        for (Fact side : sides) {
+            if (!sideContent(side).equals(first)) {
+                return faces;
+            }
+        }
+        Fact template = sides.getFirst();
+        List<Fact> collapsed = new ArrayList<>();
+        collapsed.add(new Fact("all", "All sides", template.value(), template.canonical(), template.evidence(),
+                template.role(), template.tone(), template.tag(), List.of(), template.children(),
+                template.totalChildren()));
+        faces.stream().filter(fact -> fact.key().equals(Exposure.INTERNAL)
+                && !sideContent(fact).equals(first)).forEach(collapsed::add);
+        return collapsed;
+    }
+
+    private static String sideContent(Fact fact) {
+        StringBuilder content = new StringBuilder(fact.canonical());
+        for (Fact child : fact.children()) {
+            content.append('|').append(child.key()).append('=').append(sideContent(child));
+        }
+        return content.toString();
     }
 
     /** Neighbors that move items through this block's faces. */

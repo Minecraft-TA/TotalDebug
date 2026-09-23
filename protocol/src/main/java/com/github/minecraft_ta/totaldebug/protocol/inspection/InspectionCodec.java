@@ -175,6 +175,9 @@ public final class InspectionCodec {
     }
 
     private static void validateFacts(List<Fact> facts, int depth, int[] totalFacts) {
+        if (facts.isEmpty()) {
+            return;
+        }
         if (depth > MAX_FACT_DEPTH) {
             throw new IllegalArgumentException("Facts are nested deeper than " + MAX_FACT_DEPTH + " levels");
         }

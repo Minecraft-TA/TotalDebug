@@ -16,6 +16,9 @@ public interface WorldAccess {
     /** The player who asked for the inspection. */
     Player player();
 
+    /** The level the request comes from, used for subjects without a location such as item types. */
+    Level contextLevel();
+
     /** A loaded entity, or null. */
     Entity entity(UUID uuid);
 

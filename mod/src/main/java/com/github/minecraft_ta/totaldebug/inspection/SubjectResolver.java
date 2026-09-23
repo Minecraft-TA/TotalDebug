@@ -63,12 +63,12 @@ public final class SubjectResolver {
             }
             case SubjectRef.StackRef stack -> resolveStack(stack, access);
             case SubjectRef.ItemType type -> BuiltInRegistries.ITEM.getOptional(ResourceLocation.parse(type.itemId()))
-                    .<Resolution>map(item -> new Resolved(new ResolvedSubject.ItemType(type, item, access.player().level())))
+                    .<Resolution>map(item -> new Resolved(new ResolvedSubject.ItemType(type, item, access.contextLevel())))
                     .orElseGet(() -> unavailable("No item is registered as " + type.itemId() + "."));
             case SubjectRef.Recipe recipe -> {
                 Optional<RecipeHolder<?>> holder = access.recipes().byKey(ResourceLocation.parse(recipe.recipeId()));
                 yield holder.<Resolution>map(value -> new Resolved(new ResolvedSubject.Recipe(recipe, value,
-                                access.player().level())))
+                                access.contextLevel())))
                         .orElseGet(() -> unavailable("No recipe is loaded as " + recipe.recipeId() + "."));
             }
             case SubjectRef.Tag tag -> new Resolved(new ResolvedSubject.Tag(tag));

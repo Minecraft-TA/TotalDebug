@@ -138,7 +138,9 @@ final class Exposure {
                     accepted++;
                 }
                 insert.child(Fact.builder("item." + index, result.candidate().name())
-                        .value(result.accepted() ? "accepted into #" + result.acceptingSlot() : result.describe())
+                        .value(result.accepted()
+                                ? "accepted into " + slotLabel(blockEntity, side, result.acceptingSlot())
+                                : result.describe())
                         .canonical(result.candidate().itemId() + ":" + (result.checked() ? result.summary().outcome() : "UNCHECKED"))
                         .evidence(EvidenceKind.DERIVED_RESULT)
                         .tone(!result.checked() ? Tone.MUTED : result.accepted() ? Tone.POSITIVE : Tone.NEGATIVE)
@@ -159,8 +161,7 @@ final class Exposure {
             ItemStack extracted = handler.extractItem(slot, 1, true);
             if (!extracted.isEmpty()) {
                 int internal = internalSlot(blockEntity, side, slot);
-                return extract.value(ItemSummaries.name(extracted) + " from "
-                                + (internal < 0 ? "#" + slot : SlotLabels.label(blockEntity, internal)))
+                return extract.value(ItemSummaries.name(extracted) + " from " + slotLabel(blockEntity, side, slot))
                         .canonical(ItemSummaries.itemId(extracted.getItem()) + "@" + internal)
                         .tone(Tone.POSITIVE).build();
             }
@@ -239,6 +240,12 @@ final class Exposure {
         int moved = simulate.getAsInt();
         return fact.value(moved > 0 ? "Allowed now" : "Allowed, but nothing would move now")
                 .tone(moved > 0 ? Tone.POSITIVE : Tone.MUTED).build();
+    }
+
+    /** The internal slot's label for a handler slot, or the handler slot number when the mapping is unknown. */
+    static String slotLabel(BlockEntity blockEntity, Direction side, int handlerSlot) {
+        int internal = internalSlot(blockEntity, side, handlerSlot);
+        return internal < 0 ? "#" + handlerSlot : SlotLabels.label(blockEntity, internal);
     }
 
     /** Maps a handler slot to the block entity's internal slot, or -1 when the mapping is unknown. */

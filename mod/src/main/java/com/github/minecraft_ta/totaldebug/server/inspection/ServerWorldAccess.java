@@ -34,6 +34,11 @@ final class ServerWorldAccess implements WorldAccess {
     }
 
     @Override
+    public Level contextLevel() {
+        return this.player.level();
+    }
+
+    @Override
     public Entity entity(UUID uuid) {
         for (ServerLevel level : this.server.getAllLevels()) {
             Entity entity = level.getEntity(uuid);

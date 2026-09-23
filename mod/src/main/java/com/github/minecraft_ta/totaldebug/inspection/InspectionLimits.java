@@ -10,7 +10,8 @@ public final class InspectionLimits {
     public static final int MAX_SLOTS = 256;
     public static final int MAX_PROBES = 512;
     public static final int MAX_VALUE_CHARACTERS = 1_024;
-    public static final long TIME_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
+    /** One server tick. Warm inspections take a few milliseconds; the first one also pays for class loading. */
+    public static final long TIME_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
 
     private InspectionLimits() {
     }

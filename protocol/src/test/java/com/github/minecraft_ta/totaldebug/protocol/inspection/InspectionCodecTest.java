@@ -61,6 +61,18 @@ class InspectionCodecTest {
     }
 
     @Test
+    void acceptsFactsNestedExactlyToTheLimit() {
+        Fact fact = Fact.of("leaf", "Leaf", "");
+        for (int depth = 1; depth < InspectionCodec.MAX_FACT_DEPTH; depth++) {
+            fact = Fact.builder("level" + depth, "Level").child(fact).build();
+        }
+        Aspect aspect = new Aspect("deep", "Deep", Presentation.FACTS, "", List.of(fact), 1, List.of(), "");
+        InspectionResult result = InspectionResult.ok(furnace(null).withAspects(List.of(aspect)));
+
+        assertEquals(result, InspectionCodec.decode(InspectionCodec.encode(result).json()));
+    }
+
+    @Test
     void rejectsFactsNestedTooDeeply() {
         Fact fact = Fact.of("leaf", "Leaf", "");
         for (int depth = 0; depth < InspectionCodec.MAX_FACT_DEPTH; depth++) {
