@@ -2,10 +2,11 @@
 
 TotalDebug is a Minecraft 1.21.1 NeoForge mod for inspecting and debugging a running modpack. Its desktop app, [TotalDebug Companion](companion/README.md), brings source browsing, Java scripts and a debugger to the classes installed in your game. Both applications and their shared libraries live in this repository.
 
-Press **F6** while looking at a block or entity, or hovering an item, to open its runtime class in Companion. You can also use `/decompile block`.
+Press **F6** while looking at a block or entity, or hovering an item, to inspect it in Companion. The inspection explains what the thing is doing, what it contains, what it exposes on each side and what it is connected to. Its runtime class is one link away, and `/decompile` still opens classes directly.
 
 ![TotalDebug Companion collage showing decompiled source, paused debugger frames and variables, and expanded expression results](companion/images/main.png)
 
+- Inspect blocks, machines, item stacks and entities in the running world, follow their connections and compare them.
 - Browse decompiled classes, search members, find usages and follow type hierarchies.
 - Write Java scripts with completion, postfix templates, complete-statement editing and inline diagnostics. Run them on the client or server.
 - Organize scripts in folders with rename, duplicate and drag-and-drop actions.

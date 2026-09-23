@@ -2,6 +2,7 @@ package com.github.minecraft_ta.totaldebug.client.decompile;
 
 import com.github.minecraft_ta.totaldebug.TotalDebug;
 import com.github.minecraft_ta.totaldebug.client.companion.CompanionAppClient;
+import com.github.minecraft_ta.totaldebug.client.input.InspectionTarget;
 import com.github.minecraft_ta.totaldebug.config.TotalDebugConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -76,6 +77,48 @@ public final class ClientCodeOpenService {
                 } finally {
                     synchronized (this.inFlightRequests) {
                         this.inFlightRequests.remove(binaryName, task);
+                    }
+                }
+            });
+        }
+    }
+
+    /** Asks Companion to inspect a target, starting or connecting to it first. Only failures are reported in chat. */
+    public void inspect(InspectionTarget target) {
+        Objects.requireNonNull(target, "target");
+        if (!TotalDebugConfig.CLIENT.useCompanionApp.get()) {
+            showMessage(Component.literal("TotalDebug Companion is disabled in the client config")
+                    .withStyle(ChatFormatting.YELLOW));
+            return;
+        }
+        String key = "inspect:" + target.subject().format();
+        synchronized (this.inFlightRequests) {
+            CompletableFuture<Void> existing = this.inFlightRequests.get(key);
+            if (existing != null && !existing.isDone()) {
+                return;
+            }
+            CompletableFuture<Void> task = CompletableFuture.runAsync(() -> {
+                try {
+                    this.companionApp.inspectAndFocus(target.subject(), target.focus(),
+                            ClientCodeOpenService::releaseGameInput);
+                } catch (IOException exception) {
+                    throw new CompletionException(exception);
+                }
+            }, this.worker);
+            this.inFlightRequests.put(key, task);
+            task.whenComplete((ignored, failure) -> {
+                try {
+                    if (failure != null) {
+                        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                                ? failure.getCause()
+                                : failure;
+                        TotalDebug.LOGGER.error("Unable to inspect {} in Companion", target.subject().format(), cause);
+                        String detail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+                        showMessage(Component.literal("TotalDebug: " + detail).withStyle(ChatFormatting.RED));
+                    }
+                } finally {
+                    synchronized (this.inFlightRequests) {
+                        this.inFlightRequests.remove(key, task);
                     }
                 }
             });

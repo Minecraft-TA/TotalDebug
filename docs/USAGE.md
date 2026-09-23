@@ -4,9 +4,31 @@
 
 TotalDebug and Companion support Minecraft 1.21.1, NeoForge 21.1.250 or newer, Windows x64 and Java 21. Companion uses the Java compiler and debugger modules, so install a full JDK. TotalDebug launches Companion with Minecraft's Java runtime.
 
+## Inspection
+
+Press F6 while looking at a block or entity, or while hovering a stack in a screen, to open an inspection tab in Companion. A block inspection shows the side you looked at selected.
+
+An inspection lists only the aspects the subject has: its block state, inventory, what it exposes to automation on each side, the neighbors that move items through it, and machine state such as furnace progress. Stacks show what differs from their item's default components. A diagnosis, when one applies, states what the subject is doing or waiting for. Each statement is marked as a fact, a derived result, or a possible explanation, and expands into the facts it rests on and the rule it applies. Explanations exist only for the vanilla furnace family and hoppers; other blocks show facts without a diagnosis.
+
+Transfer checks simulate insertion and extraction through item, fluid and energy capabilities. They move nothing and report what would happen now; they are not observed transfers.
+
+Enter or a double click follows a row's link to another subject, such as the hopper below or the stack in a slot. Back and Forward include inspections. Open class opens the implementing class once the class index is ready. Capture baseline keeps the current inspection, and later refreshes mark what changed. Compare with lists another open inspection of the same kind side by side, showing only differing facts; locations and tick-to-tick values are not counted as differences.
+
+Inspection reads the logical server for both integrated and dedicated servers. It never loads chunks and never reads a container whose loot has not been generated. When the server lacks TotalDebug or refuses the request, the tab shows the client's copy of the world and says so; the client only knows what the server has sent it.
+
+The server configuration section `inspection` controls access:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `enableInspection` | true | Allows inspection requests. |
+| `inspectionOnlyForOp` | true | Requires operator permission. The single-player owner and LAN host are always allowed. |
+| `probeTransfers` | true | Enables simulated transfer checks. Disable it if a modded handler changes state while simulating. |
+
+Inspection can reveal the contents of any loaded container. Keep operator-only inspection on shared servers.
+
 ## Source navigation
 
-Press F6 over a block, entity or inventory item to open its runtime class. Companion provides class and member search, Find Usages, hierarchy navigation and archive resources.
+Use `/decompile` or an inspection's Open class action to open a runtime class. Companion provides class and member search, Find Usages, hierarchy navigation and archive resources.
 
 Companion stays open when Minecraft exits. With the game's project selected, TotalDebug connects automatically whether Minecraft or Companion starts first, and reconnects after Companion restarts. Discovery watches the local application endpoint files; background connection never launches or focuses Companion or changes its selected project. Cached source, search and reference navigation remain available offline while the referenced archives and Java installation are present.
 

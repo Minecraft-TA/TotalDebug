@@ -6,6 +6,7 @@ import com.github.minecraft_ta.totaldebug.client.decompile.ClientCodeOpenService
 import com.github.minecraft_ta.totaldebug.client.inspection.ClientInspectionService;
 import com.github.minecraft_ta.totaldebug.client.inspection.ClientInspections;
 import com.github.minecraft_ta.totaldebug.client.input.CodeViewInput;
+import com.github.minecraft_ta.totaldebug.client.input.InspectionTarget;
 import com.github.minecraft_ta.totaldebug.client.script.ClientScriptService;
 import com.github.minecraft_ta.totaldebug.config.TotalDebugConfig;
 import com.github.minecraft_ta.totaldebug.TotalDebug;
@@ -26,7 +27,7 @@ public final class TotalDebugClient {
 
     private final CompanionAppClient companionApp;
     private final ClientCodeOpenService codeOpen;
-    private final OpenCodeOperation openCode;
+    private final InspectOperation inspect;
     private final CodeViewInput codeViewInput;
     private final ClientScriptService scripts;
     private final ClientInspectionService inspections;
@@ -50,10 +51,10 @@ public final class TotalDebugClient {
         }));
         companionApp.setProgressListener(progress -> CompanionProgressActionBar.show(Minecraft.getInstance(), progress));
         this.codeOpen = new ClientCodeOpenService(companionApp);
-        this.openCode = new OpenCodeOperation(new OpenCodeOperation.Actions() {
+        this.inspect = new InspectOperation(new InspectOperation.Actions() {
             @Override
-            public void openClass(Class<?> targetClass) {
-                TotalDebugClient.this.codeOpen.openClass(targetClass);
+            public void inspect(InspectionTarget target) {
+                TotalDebugClient.this.codeOpen.inspect(target);
             }
 
             @Override
@@ -61,7 +62,7 @@ public final class TotalDebugClient {
                 TotalDebugClient.this.codeOpen.focusCompanion();
             }
         });
-        this.codeViewInput = new CodeViewInput(this::openOrFocus);
+        this.codeViewInput = new CodeViewInput(this::inspectOrFocus);
         this.scripts = new ClientScriptService(companionApp, TotalDebug.get().tickTasks());
         this.inspections = ClientInspections.create(companionApp);
         ForwardedPayloadRouter forwarded = new ForwardedPayloadRouter()
@@ -98,8 +99,8 @@ public final class TotalDebugClient {
         return Optional.ofNullable(instance);
     }
 
-    public void openOrFocus(Optional<Class<?>> targetClass) {
-        this.openCode.openOrFocus(targetClass);
+    public void inspectOrFocus(Optional<InspectionTarget> target) {
+        this.inspect.inspectOrFocus(target);
     }
 
     public void openClass(Class<?> targetClass) {

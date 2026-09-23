@@ -17,7 +17,7 @@ import org.lwjgl.glfw.GLFW;
 @EventBusSubscriber(modid = TotalDebug.MOD_ID, value = Dist.CLIENT)
 final class CodeViewInputEvents {
     private static final KeyMapping OPEN_CODE_VIEW = new KeyMapping(
-            "key.total_debug.open_code_gui",
+            "key.total_debug.inspect",
             KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_F6,

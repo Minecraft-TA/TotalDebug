@@ -16,7 +16,7 @@ class LanguageResourcesTest {
     private static final String LANGUAGE_RESOURCE = "assets/total_debug/lang/en_us.json";
     private static final Set<String> CORE_KEYS = Set.of(
             "key.categories.total_debug",
-            "key.total_debug.open_code_gui",
+            "key.total_debug.inspect",
             "commands.total_debug.decompile.block.failed",
             "commands.total_debug.decompile.item.failed",
             "commands.total_debug.decompile.entity.failed",

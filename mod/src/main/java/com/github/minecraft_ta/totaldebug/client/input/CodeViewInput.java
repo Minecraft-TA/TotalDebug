@@ -3,33 +3,30 @@ package com.github.minecraft_ta.totaldebug.client.input;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
-/** Holds the one-press latch for the F6 world and GUI code-view input. */
+/** Holds the one-press latch for the F6 world and GUI inspect input. */
 public final class CodeViewInput {
     private static final ScreenItemStackResolver NO_SCREEN_ITEM = (screen, mouseX, mouseY) -> Optional.empty();
 
-    private final Consumer<Optional<Class<?>>> openTarget;
+    private final Consumer<Optional<InspectionTarget>> openTarget;
     private final AtomicReference<ScreenItemStackResolver> screenItemResolver = new AtomicReference<>(NO_SCREEN_ITEM);
     private boolean worldKeyWasDown;
     private Screen screenHoldingKey;
 
-    public CodeViewInput(Consumer<Optional<Class<?>>> openTarget) {
+    public CodeViewInput(Consumer<Optional<InspectionTarget>> openTarget) {
         this.openTarget = Objects.requireNonNull(openTarget, "openTarget");
     }
 
     public void onClientTick(Minecraft minecraft, KeyMapping keyMapping) {
         boolean worldKeyIsDown = minecraft.screen == null && keyMapping.isDown();
         if (worldKeyIsDown && !this.worldKeyWasDown) {
-            this.openTarget.accept(CodeTargetResolver.resolveWorldTarget(minecraft));
+            this.openTarget.accept(InspectionTargetResolver.resolveWorldTarget(minecraft));
         }
         this.worldKeyWasDown = worldKeyIsDown;
     }
@@ -54,14 +51,16 @@ public final class CodeViewInput {
         double mouseY = minecraft.mouseHandler.ypos()
                 * minecraft.getWindow().getGuiScaledHeight()
                 / minecraft.getWindow().getScreenHeight();
-        Optional<Class<?>> targetClass = resolveHoveredItem(
-                this.screenItemResolver.get(),
-                event.getScreen(),
-                mouseX,
-                mouseY,
-                () -> containerItem(event.getScreen())
-        ).flatMap(itemStack -> CodeTargetResolver.resolveItemTarget(minecraft, itemStack));
-        this.openTarget.accept(targetClass);
+        Optional<InspectionTarget> target = minecraft.level == null
+                ? Optional.empty()
+                : InspectionTargetResolver.resolveScreenTarget(
+                        this.screenItemResolver.get(),
+                        event.getScreen(),
+                        mouseX,
+                        mouseY,
+                        stack -> InspectionTargetResolver.detached(minecraft, stack)
+                );
+        this.openTarget.accept(target);
         event.setCanceled(true);
     }
 
@@ -89,22 +88,4 @@ public final class CodeViewInput {
         }
     }
 
-    static Optional<ItemStack> resolveHoveredItem(
-            ScreenItemStackResolver screenResolver,
-            Screen screen,
-            double mouseX,
-            double mouseY,
-            Supplier<Optional<ItemStack>> containerItem
-    ) {
-        return screenResolver.resolve(screen, mouseX, mouseY).or(containerItem);
-    }
-
-    private static Optional<ItemStack> containerItem(Screen screen) {
-        if (!(screen instanceof AbstractContainerScreen<?> containerScreen)) {
-            return Optional.empty();
-        }
-
-        var slot = containerScreen.getSlotUnderMouse();
-        return slot != null && slot.hasItem() ? Optional.of(slot.getItem()) : Optional.empty();
-    }
 }
