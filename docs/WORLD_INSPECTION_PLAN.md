@@ -1,6 +1,6 @@
 # World inspection
 
-Status: first slice in progress on `claude/world-inspection`. The roadmap after the slice is direction, not committed release scope.
+Status: first slice implemented on `claude/world-inspection`. The in-game F6 flow with a client and Companion still needs a manual run; see [Verification](#verification). The roadmap after the slice is direction, not committed release scope.
 
 Companion should explain a running Minecraft world. Source code is one place to go when a deeper answer is needed. Inspection starts from something the player can see and answers the questions they actually have:
 
@@ -106,7 +106,7 @@ Scope:
 - F6 opens an inspection of the looked-at block or entity, or the hovered stack. The runtime class is a link in the inspection header. `/decompile` keeps opening classes directly.
 - Integrated and dedicated servers, with the client copy as fallback.
 - Every block: state, block entity, ticking status, neighbor redstone signals, internal inventory, and per-face item, fluid and energy exposure with simulated insert and extract checks.
-- Vanilla explanations: the furnace family, hoppers, droppers and dispensers, chests and barrels, including double chests and pending loot.
+- Vanilla explanations: diagnoses for the furnace family and hoppers. Droppers, dispensers, chests and barrels, including double chests and pending loot, show their facts without a diagnosis.
 - Stacks: count, durability, differences from the item's default components, and contents exposed through item capabilities.
 - Item types, recipes and entities: identity and basic facts.
 - Companion: inspection tabs with back and forward history, diagnosis with expandable evidence, aspect sections, links, raw fields on demand, before-and-after baselines, and side-by-side comparison showing only differences.
@@ -142,6 +142,24 @@ Use a creative test world.
 - A powered lever next to the working hopper shows that it is disabled by redstone.
 - An unopened loot chest reports that its loot is not generated, and still contains fresh loot afterwards.
 - On a dedicated server, an operator gets an authoritative inspection. After `deop`, the player gets a labeled client copy.
+
+## Implementation notes
+
+The slice follows this design with these deliberate differences:
+
+- One tree renders every aspect. Slots, faces, components and connections are rows with presentation-specific text rather than separate grid widgets, so every row shares the same keyboard, search and context-menu behavior.
+- When all six sides expose the same thing, they appear as one "All sides" row.
+- Compare with lists open inspections of the same kind. Baselines are kept in memory per project and compared within their own tab; comparing against a stored baseline of another subject is not offered.
+- The F6 key mapping has a new id, `key.total_debug.inspect`, so an existing custom binding resets to F6.
+- The provider time budget is one server tick. Warm inspections of the scenario took 1 to 5 ms; the first one took about 30 ms because of class loading.
+
+## Verification
+
+Automated: the protocol, mod and Companion test suites, the packaging test that checks the access transformer, and screenshots of the inspection scenarios in both themes (`uiHarness --scenario=inspection-machine`, `inspection-baseline`, `inspection-stack`, `inspection-compare`).
+
+The manual scenario above was run on a dedicated development server. Inspections were requested from the server console, and their JSON output was checked. The results matched the expected diagnoses, including the component variant, the redstone variant, an ungenerated loot chest that kept its loot table, and an unloaded chunk.
+
+Not yet run: pressing F6 in a client connected to Companion, JEI and creative-tab stacks, and the operator and client-copy paths with a real player on a dedicated server.
 
 ## Roadmap
 
