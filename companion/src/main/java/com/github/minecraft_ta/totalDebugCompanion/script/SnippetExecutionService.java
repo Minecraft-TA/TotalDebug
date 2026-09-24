@@ -36,6 +36,16 @@ public final class SnippetExecutionService implements AutoCloseable {
             Side side,
             ScriptExecutionEnvironment environment
     ) {
+        return execute(source, side, environment, null);
+    }
+
+    /** Runs a snippet whose {@code target()} resolves {@code subject}, or has no target when null. */
+    public Execution execute(
+            JavaSnippetSource.GeneratedSource source,
+            Side side,
+            ScriptExecutionEnvironment environment,
+            ScriptSubject subject
+    ) {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(side, "side");
         Objects.requireNonNull(environment, "environment");
@@ -55,6 +65,7 @@ public final class SnippetExecutionService implements AutoCloseable {
                 source.source(),
                 side == Side.SERVER,
                 environment,
+                subject,
                 failure -> acceptResult(new ExecutionResultMessage(id, failure.result()))
         );
         if (!sent) {
