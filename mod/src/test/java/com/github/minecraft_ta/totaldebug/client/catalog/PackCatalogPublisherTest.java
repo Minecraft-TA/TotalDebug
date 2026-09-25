@@ -51,7 +51,7 @@ class PackCatalogPublisherTest {
 
         publisher.request("inventory", Map.of());
         assertEquals(PackCatalogMessage.AVAILABLE, next().state());
-        assertEquals(1, this.captures.get());
+        awaitCaptures(1);
     }
 
     @Test
@@ -66,7 +66,7 @@ class PackCatalogPublisherTest {
         this.language.set("de_de");
         this.publisher.request("other", Map.of());
         assertEquals(PackCatalogMessage.CAPTURING, next().state());
-        assertEquals(1, this.captures.get());
+        awaitCaptures(1);
     }
 
     @Test
@@ -83,7 +83,7 @@ class PackCatalogPublisherTest {
         this.capture = new CompletableFuture<>();
         publisher.request("inventory", Map.of());
         assertEquals(PackCatalogMessage.CAPTURING, next().state());
-        assertEquals(2, this.captures.get());
+        awaitCaptures(2);
         assertNull(this.sent.poll(100, TimeUnit.MILLISECONDS));
     }
 
@@ -100,7 +100,7 @@ class PackCatalogPublisherTest {
         publisher.request("inventory", Map.of());
 
         assertEquals(PackCatalogMessage.CAPTURING, next().state());
-        assertEquals(2, this.captures.get());
+        awaitCaptures(2);
     }
 
     @Test
@@ -131,6 +131,13 @@ class PackCatalogPublisherTest {
         return this.publisher;
     }
 
+    /** Waits for the capture count: the publisher announces a capture just before it starts one. */
+    private void awaitCaptures(int expected) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (this.captures.get() < expected && System.nanoTime() < deadline) Thread.sleep(5);
+        assertEquals(expected, this.captures.get());
+    }
+
     private PackCatalogMessage next() throws InterruptedException {
         return this.sent.poll(5, TimeUnit.SECONDS);
     }
@@ -138,6 +145,6 @@ class PackCatalogPublisherTest {
     private static PackCatalog catalog(String inventoryId, String language) {
         return new PackCatalog(inventoryId, language, List.of(), List.of(),
                 List.of(new PackCatalog.ItemEntry("minecraft:stone", "Stone", "net.minecraft.world.item.BlockItem",
-                        "minecraft:stone", "", Map.of())), List.of());
+                        "minecraft:stone", "", Map.of())), List.of(), List.of(), List.of(), Map.of());
     }
 }
