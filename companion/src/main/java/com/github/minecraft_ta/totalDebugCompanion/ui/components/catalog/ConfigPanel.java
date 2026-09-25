@@ -1,11 +1,13 @@
 package com.github.minecraft_ta.totalDebugCompanion.ui.components.catalog;
 
-import com.github.minecraft_ta.totalDebugCompanion.ui.Tooltip;
 import com.github.minecraft_ta.totalDebugCompanion.Icons;
+import com.github.minecraft_ta.totalDebugCompanion.catalog.ConfigChanges;
+import com.github.minecraft_ta.totalDebugCompanion.catalog.ConfigSources;
 import com.github.minecraft_ta.totalDebugCompanion.catalog.ConfigValues;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationTarget;
 import com.github.minecraft_ta.totalDebugCompanion.resource.FileTypeResolver;
 import com.github.minecraft_ta.totalDebugCompanion.ui.ContextMenus;
+import com.github.minecraft_ta.totalDebugCompanion.ui.Tooltip;
 import com.github.minecraft_ta.totalDebugCompanion.ui.components.FlatIconTextField;
 import com.github.minecraft_ta.totalDebugCompanion.ui.components.ThinSplitPane;
 import com.github.minecraft_ta.totalDebugCompanion.ui.components.TypeToFilter;
@@ -34,6 +36,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
+
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Desktop;
@@ -41,14 +44,8 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.HierarchyEvent;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,23 +57,21 @@ import java.util.function.Consumer;
 /**
  * A mod's configuration files. A file shows its settings with the current value beside the default and what the
  * setting accepts, or its text. Values are read from the file whenever the tab is shown, so edits appear without a new
- * capture. Server configurations live in each world; the newest world's file is shown first.
+ * capture. Server configurations live in each world; the newest world's file is shown first. An edited value is
+ * written to the file at once, where NeoForge reloads it in a running game; Ctrl+Z undoes it.
  */
 final class ConfigPanel extends JPanel {
     private static final String SETTINGS_CARD = "settings";
     private static final String TEXT_CARD = "text";
     private static final String MESSAGE_CARD = "message";
 
-    /** Where a file's values are read from; {@code label} names the world for server configurations. */
-    record Source(String label, Path path) {
-        @Override
-        public String toString() {
-            return this.label;
-        }
-    }
-
     private final Path workspace;
+    private final ConfigWriter writer;
     private final Consumer<NavigationTarget> navigator;
+    /** What the file could not show, such as a read error; it takes the place of {@link #status}. */
+    private String problem = "";
+    /** The outcome of the last edit, or why a typed value was refused. */
+    private String status = "";
     /** The file list's width, kept while Companion runs so every mod page opens with the width last dragged to. */
     private static int fileListWidth = 220;
 
@@ -87,8 +82,8 @@ final class ConfigPanel extends JPanel {
     private final JPanel content = new JPanel(new BorderLayout());
     private final ThinSplitPane split;
     private int lastFileIndex = -1;
-    private final DefaultComboBoxModel<Source> sourceModel = new DefaultComboBoxModel<>();
-    private final JComboBox<Source> source = new JComboBox<>(this.sourceModel);
+    private final DefaultComboBoxModel<ConfigSources.Source> sourceModel = new DefaultComboBoxModel<>();
+    private final JComboBox<ConfigSources.Source> source = new JComboBox<>(this.sourceModel);
     private final FlatIconTextField filter = new FlatIconTextField(Icons.SEARCH_ICON);
     private final JCheckBox modifiedOnly = new JCheckBox("Modified");
     private final JToggleButton settingsMode = new JToggleButton("Settings");
@@ -102,9 +97,10 @@ final class ConfigPanel extends JPanel {
     private long generation;
     private boolean updating;
 
-    ConfigPanel(Path workspace, Consumer<NavigationTarget> navigator) {
+    ConfigPanel(Path workspace, ConfigChanges changes, Consumer<NavigationTarget> navigator) {
         super(new BorderLayout());
         this.workspace = workspace;
+        this.writer = new ConfigWriter(changes, this::setStatus, this::load);
         this.navigator = Objects.requireNonNull(navigator, "navigator");
         configureFiles();
         this.content.add(toolbar(), BorderLayout.NORTH);
@@ -125,6 +121,14 @@ final class ConfigPanel extends JPanel {
         });
         add(this.content, BorderLayout.CENTER);
 
+        this.table.setEditing(this::edit, this::setStatus, row -> {
+            Path path = selectedPath();
+            return path == null ? null : this.writer.pending(path, row.setting().path());
+        }, row -> {
+            Path path = selectedPath();
+            return path == null ? null : this.writer.original(path, row.setting().path());
+        });
+        this.writer.bindUndo(this.table);
         TypeToFilter.install(this.table, this.filter);
         TypeToFilter.forwardTyping(this.fileList, () -> this.filter);
         addHierarchyListener(event -> {
@@ -167,6 +171,7 @@ final class ConfigPanel extends JPanel {
                 return;
             }
             this.lastFileIndex = index;
+            this.status = "";
             showFile();
         });
         ContextMenus.installList(this.fileList, row -> fileMenu());
@@ -305,7 +310,7 @@ final class ConfigPanel extends JPanel {
         this.updating = true;
         try {
             this.sourceModel.removeAllElements();
-            if (file != null) sources(file).forEach(this.sourceModel::addElement);
+            if (file != null) ConfigSources.of(this.workspace, file).forEach(this.sourceModel::addElement);
             this.source.setVisible(file != null && file.type() == PackCatalog.ConfigType.SERVER && this.sourceModel.getSize() > 0);
         } finally {
             this.updating = false;
@@ -314,31 +319,8 @@ final class ConfigPanel extends JPanel {
         load();
     }
 
-    /** Where a configuration's values are: its loaded file, or for a server configuration each world and the defaults. */
-    List<Source> sources(PackCatalog.ConfigFile file) {
-        if (file.path() != null) return List.of(new Source(file.fileName(), file.path()));
-        if (file.type() != PackCatalog.ConfigType.SERVER || this.workspace == null) return List.of();
-        List<Source> worlds = new ArrayList<>();
-        Map<Source, FileTime> modified = new HashMap<>();
-        try (DirectoryStream<Path> saves = Files.newDirectoryStream(this.workspace.resolve("saves"), Files::isDirectory)) {
-            for (Path world : saves) {
-                Path path = world.resolve("serverconfig").resolve(file.fileName());
-                if (!Files.isRegularFile(path)) continue;
-                Source source = new Source(world.getFileName().toString(), path);
-                worlds.add(source);
-                modified.put(source, Files.getLastModifiedTime(path));
-            }
-        } catch (IOException noSaves) {
-            // A pack that never created a world has no server configuration yet.
-        }
-        worlds.sort(Comparator.comparing((Source source) -> modified.get(source)).reversed());
-        Path defaults = this.workspace.resolve("defaultconfigs").resolve(file.fileName());
-        if (Files.isRegularFile(defaults)) worlds.add(new Source("New worlds", defaults));
-        return worlds;
-    }
-
     private Path selectedPath() {
-        Source selected = (Source) this.source.getSelectedItem();
+        ConfigSources.Source selected = (ConfigSources.Source) this.source.getSelectedItem();
         return selected == null ? null : selected.path();
     }
 
@@ -357,14 +339,15 @@ final class ConfigPanel extends JPanel {
         }
         CompletableFuture.supplyAsync(() -> {
             try {
-                return new Loaded(ConfigValues.read(path), Files.readString(path, StandardCharsets.UTF_8));
+                this.writer.refreshPending();
+                return ConfigValues.read(path);
             } catch (IOException exception) {
                 throw new CompletionException(exception);
             }
-        }).whenComplete((loaded, failure) -> SwingUtilities.invokeLater(() -> {
+        }).whenComplete((values, failure) -> SwingUtilities.invokeLater(() -> {
             if (current != this.generation) return;
             if (failure == null) {
-                show(file, loaded.values(), loaded.text(), "");
+                show(file, values, values.text(), "");
             } else {
                 Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
                 show(file, null, "", "Could not read " + path.getFileName() + ": " + cause.getMessage());
@@ -372,19 +355,35 @@ final class ConfigPanel extends JPanel {
         }));
     }
 
-    private record Loaded(ConfigValues values, String text) {
-    }
-
     private void show(PackCatalog.ConfigFile file, ConfigValues values, String fileText, String problem) {
-        this.notice.setText(problem);
-        this.notice.setVisible(!problem.isEmpty());
+        this.problem = problem;
+        showNotice();
         this.text.setContent(fileText);
         this.textMode.setEnabled(!fileText.isEmpty());
         boolean empty = file.settings().isEmpty() && (values == null || values.settings().isEmpty());
         this.message.setText(empty && problem.isEmpty() ? "This file has no settings." : "");
-        this.table.show(ConfigSettingsTable.rows(file, values), !file.settings().isEmpty());
+        this.table.show(ConfigSettingsTable.rows(file, values), !file.settings().isEmpty(),
+                values != null && !values.literals().isEmpty());
         applyFilter();
         showCard();
+    }
+
+    private void setStatus(String status) {
+        this.status = status;
+        showNotice();
+    }
+
+    private void showNotice() {
+        String text = this.problem.isEmpty() ? this.status : this.problem;
+        this.notice.setText(text);
+        this.notice.setVisible(!text.isEmpty());
+    }
+
+    /** Writes an edit made in the table. */
+    private void edit(ConfigSettingsTable.Row row, String literal) {
+        Path path = selectedPath();
+        PackCatalog.ConfigFile file = selectedFile();
+        if (path != null && file != null) this.writer.edit(new ConfigWriter.Target(path, file.type(), row.setting()), row.literal(), literal);
     }
 
     private void applyFilter() {
