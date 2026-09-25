@@ -3,6 +3,7 @@ package com.github.minecraft_ta.totalDebugCompanion.ui.components.catalog;
 import com.github.minecraft_ta.totalDebugCompanion.catalog.CatalogFixtures;
 import com.github.minecraft_ta.totalDebugCompanion.catalog.ConfigChanges;
 import com.github.minecraft_ta.totalDebugCompanion.catalog.PackCatalogService;
+import com.github.minecraft_ta.totalDebugCompanion.storage.ChangeRecord;
 import com.github.minecraft_ta.totaldebug.storage.InstancePaths;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,7 +41,7 @@ class PackConfigurationPanelTest {
         catalog.accept(CatalogFixtures.INVENTORY, paths.catalog(), Runnable::run);
         PackConfigurationPanel[] panel = new PackConfigurationPanel[1];
         SwingUtilities.invokeAndWait(() -> panel[0] = new PackConfigurationPanel(catalog, this.directory,
-                new ConfigChanges(this.directory), target -> { }));
+                new ConfigChanges(this.directory, ChangeRecord.inMemory()), target -> { }));
         ConfigSettingsTable table = table(panel[0]);
         try {
             awaitOnSwing(() -> table.getRowCount() == 4);
