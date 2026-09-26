@@ -36,6 +36,8 @@ public record InstancePaths(Path home) {
     public Path scripts() { return home.resolve("scripts"); }
     public Path state() { return home.resolve("state.json"); }
     public Path changes() { return home.resolve("changes.json"); }
+    /** Contents Companion replaced in the pack, by SHA-256, so its changes can be reverted. */
+    public Path originals() { return home.resolve("originals"); }
     public Path cache() { return home.resolve("cache"); }
     public Path runtime() { return cache().resolve("runtime"); }
     public Path inventory() { return runtime().resolve("inventory.json"); }
