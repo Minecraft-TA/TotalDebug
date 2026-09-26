@@ -112,6 +112,11 @@ public final class ResourceEdits {
         this.stack = stack;
     }
 
+    /** The packs the running game named last, or null while no game is connected. */
+    public PackStackPayload packStack() {
+        return this.stack;
+    }
+
     /** Takes the game's answer to a reload. */
     public void answered(ReloadResultPayload result) {
         CompletableFuture<ReloadResultPayload> request = this.waiting.remove(result.requestId());

@@ -32,14 +32,15 @@ class ModTreeItemsTest {
     void capturedModsGroupTheirContentWithoutListingIt() throws Exception {
         Path jar = CatalogFixtures.modJar(this.directory);
         var snapshot = new ModTreeItems.Snapshot(
-                new PackCatalogService.Ready(new CatalogIndex(CatalogFixtures.catalog(jar))), sources(jar), 0);
+                new PackCatalogService.Ready(new CatalogIndex(CatalogFixtures.catalog(jar))), sources(jar), 0, 0);
 
         List<TreeItem> mods = ModTreeItems.children(snapshot);
 
         List<TreeItem> pack = ModTreeItems.packChildren(snapshot);
-        assertEquals(List.of(ModTreeItems.MODS, ModTreeItems.CONTENT, ModTreeItems.CONFIGURATION, ModTreeItems.KEY_BINDINGS),
+        assertEquals(List.of(ModTreeItems.MODS, ModTreeItems.CONTENT, ModTreeItems.CONFIGURATION, ModTreeItems.RESOURCE_PACKS,
+                        ModTreeItems.KEY_BINDINGS),
                 pack.stream().map(TreeItem::getName).toList());
-        assertEquals("3", pack.get(3).getPresentation().secondary());
+        assertEquals("3", pack.get(4).getPresentation().secondary());
         assertEquals("2", pack.getFirst().getPresentation().secondary());
         assertEquals(new NavigationTarget.PackConfiguration(), ((NavigableTreeItem) pack.get(2)).navigationTarget());
         List<TreeItem> content = ((DirectoryTreeItem) pack.get(1)).loadChildren();
@@ -47,9 +48,12 @@ class ModTreeItemsTest {
                 content.stream().map(TreeItem::getName).toList());
         assertEquals("Fluids", content.getLast().getPresentation().primary());
         assertEquals(new NavigationTarget.Content(RegistryIds.ITEM), ((NavigableTreeItem) content.get(1)).navigationTarget());
-        List<TreeItem> changed = ModTreeItems.packChildren(new ModTreeItems.Snapshot(snapshot.state(), snapshot.sources(), 3));
+        List<TreeItem> changed = ModTreeItems.packChildren(new ModTreeItems.Snapshot(snapshot.state(), snapshot.sources(), 3, 2));
         assertEquals(ModTreeItems.CHANGES, changed.getLast().getName(), "Changes appears once Companion changed something");
         assertEquals("3", changed.getLast().getPresentation().secondary());
+        TreeItem worlds = changed.stream().filter(item -> item.getName().equals(ModTreeItems.WORLDS)).findFirst().orElseThrow();
+        assertEquals("2", worlds.getPresentation().secondary(), "Worlds appears once the game has a world");
+        assertEquals(new NavigationTarget.Worlds(), ((NavigableTreeItem) worlds).navigationTarget());
         assertEquals(List.of("neoforge", "testmod", ModTreeItems.OTHER_NAMESPACES), mods.stream().map(TreeItem::getName).toList());
         TreeItem testmod = mods.get(1);
         assertTrue(testmod.isActivatable());
@@ -76,7 +80,7 @@ class ModTreeItemsTest {
     @Test
     void beforeTheFirstCaptureModsComeFromTheRuntimeWithTheirResources() throws Exception {
         Path jar = CatalogFixtures.modJar(this.directory);
-        var snapshot = new ModTreeItems.Snapshot(new PackCatalogService.None(), sources(jar), 0);
+        var snapshot = new ModTreeItems.Snapshot(new PackCatalogService.None(), sources(jar), 0, 0);
 
         List<TreeItem> mods = ModTreeItems.children(snapshot);
 
@@ -100,7 +104,7 @@ class ModTreeItemsTest {
             zip.putNextEntry(new ZipEntry("icon.png"));
             zip.closeEntry();
         }
-        var snapshot = new ModTreeItems.Snapshot(new PackCatalogService.None(), sources(jar), 0);
+        var snapshot = new ModTreeItems.Snapshot(new PackCatalogService.None(), sources(jar), 0, 0);
 
         DirectoryTreeItem mod = (DirectoryTreeItem) ModTreeItems.children(snapshot).getFirst();
 

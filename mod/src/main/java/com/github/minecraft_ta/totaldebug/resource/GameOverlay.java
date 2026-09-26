@@ -1,5 +1,6 @@
 package com.github.minecraft_ta.totaldebug.resource;
 
+import com.github.minecraft_ta.totaldebug.protocol.message.SetOverlayPayload;
 import net.minecraft.SharedConstants;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -32,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GameOverlay {
     /** The pack's id in both pack stacks. */
-    public static final String ID = "totaldebug_game";
+    public static final String ID = SetOverlayPayload.PACK_ID;
 
     private static final Map<String, byte[]> ENTRIES = new ConcurrentHashMap<>();
 

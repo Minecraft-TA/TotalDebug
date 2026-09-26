@@ -26,6 +26,9 @@ import com.github.minecraft_ta.totaldebug.storage.RuntimeInventory;
 
 import java.awt.Window;
 import java.io.IOException;
+import java.util.zip.GZIPOutputStream;
+import java.io.OutputStream;
+import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Optional;
@@ -120,12 +123,54 @@ public final class UiDevHarness {
                 """);
         ProjectScope scope = application.currentScope();
         // The test mod's Spin binding moved to Q, where it collides with dropping an item.
-        Files.writeString(scope.profile().workspaceDirectory().resolve("options.txt"),
-                "key_key.testmod.spin:key.keyboard.q\nkey_key.drop:key.keyboard.q\n");
+        Path workspace = scope.profile().workspaceDirectory();
+        Files.writeString(workspace.resolve("options.txt"),
+                "key_key.testmod.spin:key.keyboard.q\nkey_key.drop:key.keyboard.q\n"
+                        + "resourcePacks:[\"vanilla\",\"mod_resources\",\"file/TotalDebug\"]\n");
+        // The managed pack renames the widget, overriding the test mod's own language file.
+        Path pack = Files.createDirectories(workspace.resolve("resourcepacks/TotalDebug/assets/testmod/lang"));
+        Files.writeString(pack.resolveSibling("../../pack.mcmeta").normalize(), "{\"pack\":{\"pack_format\":34,\"description\":\"\"}}");
+        Files.writeString(pack.resolve("en_us.json"), "{\"item.testmod.widget\":\"Cog\"}");
+        Path faithful = Files.createDirectories(workspace.resolve("resourcepacks/Faithful 32x"));
+        Files.writeString(faithful.resolve("pack.mcmeta"), "{}");
+        Path world = Files.createDirectories(workspace.resolve("saves/Test World"));
+        levelDat(world, "Test World", List.of("vanilla", "mod_data", "file/TotalDebug"));
+        Path datapack = Files.createDirectories(world.resolve("datapacks/TotalDebug/data/testmod/recipe"));
+        Files.writeString(world.resolve("datapacks/TotalDebug/pack.mcmeta"), "{}");
+        Files.writeString(datapack.resolve("widget.json"), "{}");
+        Files.createDirectories(world.resolve("serverconfig"));
+        Files.writeString(world.resolve("serverconfig/testmod-server.toml"), "[widgets]\nlimit = 4\n");
         Path file = scope.paths().catalog();
         Files.createDirectories(file.getParent());
         CatalogFixtures.catalog(jar).write(file);
         scope.catalog().accept(CatalogFixtures.INVENTORY, file, Runnable::run);
+    }
+
+    /** Writes a world's level.dat as the game does: a gzipped compound with an empty name. */
+    private static void levelDat(Path world, String name, List<String> enabled) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeByte(10);
+            out.writeUTF("");
+            out.writeByte(10);
+            out.writeUTF("Data");
+            out.writeByte(8);
+            out.writeUTF("LevelName");
+            out.writeUTF(name);
+            out.writeByte(10);
+            out.writeUTF("DataPacks");
+            out.writeByte(9);
+            out.writeUTF("Enabled");
+            out.writeByte(8);
+            out.writeInt(enabled.size());
+            for (String pack : enabled) out.writeUTF(pack);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+        }
+        try (OutputStream file = new GZIPOutputStream(Files.newOutputStream(world.resolve("level.dat")))) {
+            file.write(bytes.toByteArray());
+        }
     }
 
     private static void installRuntimeFixture(Path indexFile, Path classes) throws Exception {

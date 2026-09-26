@@ -28,6 +28,8 @@ public sealed interface NavigationTarget permits
         NavigationTarget.ModPage,
         NavigationTarget.PackConfiguration,
         NavigationTarget.Changes,
+        NavigationTarget.ResourcePacks,
+        NavigationTarget.Worlds,
         NavigationTarget.KeyBindings,
         NavigationTarget.Content,
         NavigationTarget.Definition,
@@ -70,6 +72,14 @@ public sealed interface NavigationTarget permits
 
     /** The settings of every mod in the pack. */
     record PackConfiguration() implements NavigationTarget {
+    }
+
+    /** The game's resource packs, in the order it applies them. */
+    record ResourcePacks() implements NavigationTarget {
+    }
+
+    /** The game's worlds with their datapacks and server configuration. */
+    record Worlds() implements NavigationTarget {
     }
 
     /** A registered block, item or entity type, described by the captured pack catalog. */

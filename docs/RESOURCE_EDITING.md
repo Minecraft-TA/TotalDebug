@@ -1,6 +1,6 @@
 # Resource editing
 
-Status: design recorded 2026-09-26. Implemented: configuration settings written to their files, with NeoForge's config watcher applying them; key bindings set in the running game, or in `options.txt` while it is closed; change record format 2 with levels and resources; `PACK_STACK`, `RELOAD` and `RELOAD_RESULT` with problem collection (protocol 24); Pack-level editing of text resources in their tab, with the Changes page listing and reverting them; the Game level for resources (the in-memory pack, `SET_OVERLAY`) and for configuration values (`SET_CONFIG_VALUE`, `CONFIG_VALUE_RESULT`). Not yet: the Resource packs and Worlds rows, texture editing and forced values. Writing into mod JARs was dropped on 2026-09-26 (see [Levels](#levels)).
+Status: design recorded 2026-09-26. Implemented: configuration settings written to their files, with NeoForge's config watcher applying them; key bindings set in the running game, or in `options.txt` while it is closed; change record format 2 with levels and resources; `PACK_STACK`, `RELOAD` and `RELOAD_RESULT` with problem collection (protocol 24); Pack-level editing of text resources in their tab, with the Changes page listing and reverting them; the Game level for resources (the in-memory pack, `SET_OVERLAY`) and for configuration values (`SET_CONFIG_VALUE`, `CONFIG_VALUE_RESULT`). The Resource packs and Worlds rows of the Modpack tree ([MODPACK.md](MODPACK.md#rows)). Not yet: texture editing and forced values. Writing into mod JARs was dropped on 2026-09-26 (see [Levels](#levels)).
 
 ## Goal
 
@@ -167,7 +167,8 @@ Wording follows [UI_GUIDE.md](UI_GUIDE.md).
 - **Resource tab:** text resources (JSON, `.mcmeta`, `.lang`, `.mcfunction`, `.snbt`) are editable, showing what the game uses: the tried copy, the managed pack's copy or the opened file. The bar names that source and when the game uses it; Try in Game, Save, Discard and Revert in Game appear when they would change something. A pack above the managed one that supplies the file too is named in a warning.
 - **Configuration table:** Try Value in Game… opens the value's field, and the accepted value goes into the game's memory; the tooltip shows a tried value.
 - **Changes page:** a Resources tab for resources in the managed packs, and an In the game tab for everything tried in the game's memory. Revert follows the level; several rows revert together, as for settings and key bindings.
-- **Modpack tree:** Resource packs and Worlds rows appear with this step ([MODPACK.md](MODPACK.md#order)).
+- **Resource packs page:** the enabled packs in the order the game applies them, highest first, then the packs in `resourcepacks` that are not enabled. The selected pack's files are listed beside them with the resource browser of the mod pages; a file names the lower pack or mod it overrides.
+- **Worlds page:** the worlds, the one played last first and the open one marked. The selected world's Datapacks tab lists its packs with their state from `level.dat`, and packs the world enables when it loads; its Configuration tab lists its server configuration files, which open in their own tab.
 
 ## Order
 

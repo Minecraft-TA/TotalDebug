@@ -2,6 +2,8 @@ package com.github.minecraft_ta.totalDebugCompanion.navigation;
 
 import com.github.minecraft_ta.totalDebugCompanion.catalog.ConfigSources;
 import com.github.minecraft_ta.totalDebugCompanion.model.ChangesView;
+import com.github.minecraft_ta.totalDebugCompanion.model.ResourcePacksView;
+import com.github.minecraft_ta.totalDebugCompanion.model.WorldsView;
 import com.github.minecraft_ta.totalDebugCompanion.model.ConfigFileView;
 import com.github.minecraft_ta.totalDebugCompanion.model.ContentView;
 import com.github.minecraft_ta.totalDebugCompanion.model.KeyBindingsView;
@@ -130,6 +132,8 @@ public final class NavigationService {
             case NavigationTarget.ModPage ignored -> true;
             case NavigationTarget.PackConfiguration ignored -> true;
             case NavigationTarget.Changes ignored -> true;
+            case NavigationTarget.ResourcePacks ignored -> true;
+            case NavigationTarget.Worlds ignored -> true;
             case NavigationTarget.KeyBindings ignored -> true;
             case NavigationTarget.Content ignored -> true;
             case null, default -> false;
@@ -147,6 +151,8 @@ public final class NavigationService {
                     case NavigationTarget.ModPage page -> requireRevealed(fileTree.revealModPage(page));
                     case NavigationTarget.PackConfiguration ignored -> requireRevealed(fileTree.revealPackConfiguration());
                     case NavigationTarget.Changes ignored -> requireRevealed(fileTree.revealChanges());
+                    case NavigationTarget.ResourcePacks ignored -> requireRevealed(fileTree.revealResourcePacks());
+                    case NavigationTarget.Worlds ignored -> requireRevealed(fileTree.revealWorlds());
                     case NavigationTarget.KeyBindings ignored -> requireRevealed(fileTree.revealKeyBindings());
                     case NavigationTarget.Content content -> requireRevealed(fileTree.revealContent(content.registry()));
                     default -> throw new IllegalArgumentException("Editor has no tree location");
@@ -313,6 +319,16 @@ public final class NavigationService {
                         view -> true,
                         () -> new ChangesView(editors.get())
                 ).thenAccept(ChangesView::refresh), activation);
+                case NavigationTarget.ResourcePacks ignored -> dispatchNavigation(() -> this.tabs.focusOrCreateIfAbsent(
+                        ResourcePacksView.class,
+                        view -> true,
+                        () -> new ResourcePacksView(editors.get())
+                ).thenAccept(ResourcePacksView::refresh), activation);
+                case NavigationTarget.Worlds ignored -> dispatchNavigation(() -> this.tabs.focusOrCreateIfAbsent(
+                        WorldsView.class,
+                        view -> true,
+                        () -> new WorldsView(editors.get())
+                ).thenAccept(WorldsView::refresh), activation);
                 case NavigationTarget.Content content -> dispatchNavigation(() -> this.tabs.focusOrCreateIfAbsent(
                         ContentView.class,
                         view -> true,
@@ -782,6 +798,8 @@ public final class NavigationService {
             case NavigationTarget.ModPage page -> "mod " + page.modId();
             case NavigationTarget.PackConfiguration ignored -> "modpack configuration";
             case NavigationTarget.Changes ignored -> "changes";
+            case NavigationTarget.ResourcePacks ignored -> "resource packs";
+            case NavigationTarget.Worlds ignored -> "worlds";
             case NavigationTarget.KeyBindings ignored -> "key bindings";
             case NavigationTarget.Content content -> "modpack " + (content.registry().isEmpty() ? "content"
                     : ContentKinds.of(content.registry()).plural().toLowerCase(Locale.ROOT));

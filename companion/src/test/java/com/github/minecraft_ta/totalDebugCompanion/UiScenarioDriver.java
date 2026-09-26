@@ -5,6 +5,7 @@ import com.github.minecraft_ta.totalDebugCompanion.catalog.RegistryIds;
 import com.github.minecraft_ta.totalDebugCompanion.model.ContentView;
 import com.github.minecraft_ta.totalDebugCompanion.model.DefinitionView;
 import com.github.minecraft_ta.totalDebugCompanion.model.ModView;
+import com.github.minecraft_ta.totalDebugCompanion.model.ResourcePacksView;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.ModTab;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationService;
 import com.github.minecraft_ta.totalDebugCompanion.navigation.NavigationTarget;
@@ -545,6 +546,8 @@ final class UiScenarioDriver {
             case MOD_PAGE -> context.once("mod-page", () -> navigate(new NavigationTarget.ModPage("testmod")));
             case PACK_CONFIGURATION -> context.once("pack-configuration", () -> navigate(new NavigationTarget.PackConfiguration()));
             case KEY_BINDINGS -> context.once("key-bindings", () -> navigate(new NavigationTarget.KeyBindings("")));
+            case RESOURCE_PACKS -> context.once("resource-packs", () -> navigate(new NavigationTarget.ResourcePacks()));
+            case WORLDS -> context.once("worlds", () -> navigate(new NavigationTarget.Worlds()));
             case CONTENT -> context.once("content", () -> navigate(new NavigationTarget.Content("")));
             case MOD_CONFIGURATION -> context.once("mod-configuration", () ->
                     navigate(new NavigationTarget.ModPage("testmod", ModTab.CONFIGURATION, "")));
@@ -598,6 +601,12 @@ final class UiScenarioDriver {
             case MOD_CONFIGURATION -> showsTable("Test Mod", "Setting");
             case PACK_CONFIGURATION -> showsTable("Configuration", "Setting");
             case KEY_BINDINGS -> showsTable("Key bindings", "Action");
+            case WORLDS -> showsTable("Worlds", "Pack");
+            case RESOURCE_PACKS -> {
+                ResourceBrowser browser = findComponent(mainWindow, ResourceBrowser.class);
+                yield mainWindow.getEditorTabs().getSelectedEditor() instanceof ResourcePacksView && browser != null
+                        && browser.isShowing() && browser.rowCount() > 0;
+            }
             case CONTENT -> {
                 ContentBrowser browser = findComponent(mainWindow, ContentBrowser.class);
                 yield mainWindow.getEditorTabs().getSelectedEditor() instanceof ContentView && browser != null

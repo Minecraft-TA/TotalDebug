@@ -86,6 +86,8 @@ public final class ResourceBrowser extends JPanel {
     private final TextureThumbnails thumbnails = new TextureThumbnails(UiMetrics.previewPixels(UiMetrics.THUMBNAIL_SIZE));
     private final Consumer<String> categoryChanged;
     private List<ModResources.Resource> resources = List.of();
+    /** A muted note after a resource's folder, by path, such as the pack it overrides. */
+    private Map<String, String> notes = Map.of();
     private Set<String> animated = Set.of();
     private String pendingCategory = ALL;
     private boolean updating;
@@ -204,6 +206,12 @@ public final class ResourceBrowser extends JPanel {
         applyFilter();
     }
 
+    /** Shows {@code notes} after the resources' folders, by path; empty for none. */
+    public void setNotes(Map<String, String> notes) {
+        this.notes = Map.copyOf(notes);
+        this.list.repaint();
+    }
+
     /** Shows a message instead of resources, for example why they could not be read. */
     public void setMessage(String message) {
         this.empty.setText(message);
@@ -266,6 +274,8 @@ public final class ResourceBrowser extends JPanel {
         PrimarySecondaryLabel label = new PrimarySecondaryLabel();
         String secondary = resource.folder();
         if (selectedCategory().isEmpty()) secondary = (label(resource.category().key()) + "  " + secondary).strip();
+        String note = this.notes.get(resource.path());
+        if (note != null) secondary = (secondary + "  " + note).strip();
         label.configure(new PrimarySecondaryText(resource.fileName(), secondary),
                 FileTypeResolver.resolve(resource.fileName()).icon(), list.getFont(), selected,
                 selected ? list.getSelectionForeground() : ThemeColors.text(),

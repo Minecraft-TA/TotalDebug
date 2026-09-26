@@ -31,6 +31,8 @@ record NavigationEntry(
             case NavigationTarget.ModPage ignored -> false;
             case NavigationTarget.PackConfiguration ignored -> false;
             case NavigationTarget.Changes ignored -> false;
+            case NavigationTarget.ResourcePacks ignored -> false;
+            case NavigationTarget.Worlds ignored -> false;
             case NavigationTarget.KeyBindings ignored -> false;
             case NavigationTarget.Content ignored -> false;
             case NavigationTarget.Definition ignored -> false;

@@ -13,6 +13,8 @@ import java.util.Objects;
  */
 public record SetOverlayPayload(String path, byte[] content) {
     public static final int MAX_CONTENT_BYTES = 8 * 1024 * 1024;
+    /** The id of the game's in-memory pack in both of its pack stacks. */
+    public static final String PACK_ID = "totaldebug_game";
 
     public SetOverlayPayload {
         Objects.requireNonNull(path, "path");

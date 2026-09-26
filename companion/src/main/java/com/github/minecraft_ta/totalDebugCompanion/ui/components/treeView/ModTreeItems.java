@@ -40,6 +40,8 @@ final class ModTreeItems {
     static final String CONFIGURATION = "configuration";
     static final String CHANGES = "changes";
     static final String KEY_BINDINGS = "key-bindings";
+    static final String RESOURCE_PACKS = "resource-packs";
+    static final String WORLDS = "worlds";
     static final String CONTENT = "content";
     static final String OTHER_NAMESPACES = "other-namespaces";
     private static final Set<String> PLATFORM = Set.of("minecraft", "neoforge");
@@ -53,10 +55,10 @@ final class ModTreeItems {
     }
 
     /**
-     * What the tree shows now: the captured catalog when ready, otherwise the runtime's modules, and how many changes
-     * Companion made that are still in effect.
+     * What the tree shows now: the captured catalog when ready, otherwise the runtime's modules, how many changes
+     * Companion made that are still in effect, and how many worlds the game has.
      */
-    record Snapshot(PackCatalogService.State state, RuntimeSourceCatalog sources, int changes) {
+    record Snapshot(PackCatalogService.State state, RuntimeSourceCatalog sources, int changes, int worlds) {
         CatalogIndex index() {
             return this.state instanceof PackCatalogService.Ready ready ? ready.index() : null;
         }
@@ -87,14 +89,16 @@ final class ModTreeItems {
     }
 
     /**
-     * The rows under Modpack: Mods, Content, Configuration and Key bindings once the catalog describes them, and
-     * Changes while Companion has changes in effect.
+     * The rows under Modpack: Mods, Content, Configuration, Resource packs and Key bindings once the catalog describes
+     * them, Worlds once the game has one, and Changes while Companion has changes in effect.
      */
     static List<TreeItem> packChildren(Snapshot snapshot) {
         List<TreeItem> children = new ArrayList<>();
         children.add(new Mods(snapshot));
         if (snapshot.index() != null && !snapshot.index().entries().isEmpty()) children.add(new Content(null, snapshot.index().content()));
         if (snapshot.index() != null) children.add(new Configuration());
+        if (snapshot.index() != null) children.add(new ResourcePacks());
+        if (snapshot.worlds() > 0) children.add(new Worlds(snapshot.worlds()));
         if (snapshot.index() != null && !snapshot.index().catalog().keyBindings().isEmpty()) {
             children.add(new KeyBindings(snapshot.index().catalog().keyBindings().size()));
         }
@@ -294,6 +298,46 @@ final class ModTreeItems {
         }
     }
 
+    /** Opens the game's resource packs. */
+    static final class ResourcePacks extends TreeItem implements NavigableTreeItem {
+        ResourcePacks() {
+            super(RESOURCE_PACKS);
+            setPresentation(PrimarySecondaryText.primary("Resource packs"));
+            setIcon(Icons.RESOURCES_ROOT);
+            setSortPriority(3);
+        }
+
+        @Override
+        public String getTooltip() {
+            return "Resource packs of the game, in the order it applies them";
+        }
+
+        @Override
+        public NavigationTarget navigationTarget() {
+            return new NavigationTarget.ResourcePacks();
+        }
+    }
+
+    /** Opens the game's worlds. */
+    static final class Worlds extends TreeItem implements NavigableTreeItem {
+        Worlds(int count) {
+            super(WORLDS);
+            setPresentation(new PrimarySecondaryText("Worlds", NumberFormat.getIntegerInstance(Locale.ROOT).format(count)));
+            setIcon(Icons.WEB);
+            setSortPriority(4);
+        }
+
+        @Override
+        public String getTooltip() {
+            return "Worlds with their datapacks and server configuration";
+        }
+
+        @Override
+        public NavigationTarget navigationTarget() {
+            return new NavigationTarget.Worlds();
+        }
+    }
+
     /**
      * Registered content by kind, as one row per registry: the pack's, or one mod's when {@code modId} is not null.
      * Each row is named by its registry id, so a kind is revealed by its registry.
@@ -361,7 +405,7 @@ final class ModTreeItems {
             super(KEY_BINDINGS);
             setPresentation(new PrimarySecondaryText("Key bindings", NumberFormat.getIntegerInstance(Locale.ROOT).format(count)));
             setIcon(Icons.KEYBOARD);
-            setSortPriority(3);
+            setSortPriority(5);
         }
 
         @Override
@@ -381,7 +425,7 @@ final class ModTreeItems {
             super(CHANGES);
             setPresentation(new PrimarySecondaryText("Changes", NumberFormat.getIntegerInstance(Locale.ROOT).format(count)));
             setIcon(Icons.CHANGES);
-            setSortPriority(4);
+            setSortPriority(6);
         }
 
         @Override

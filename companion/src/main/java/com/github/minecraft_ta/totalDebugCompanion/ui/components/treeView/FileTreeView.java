@@ -1,5 +1,6 @@
 package com.github.minecraft_ta.totalDebugCompanion.ui.components.treeView;
 
+import com.github.minecraft_ta.totalDebugCompanion.catalog.Worlds;
 import com.github.minecraft_ta.totalDebugCompanion.project.ProjectScope;
 
 import java.awt.event.ActionEvent;
@@ -230,7 +231,7 @@ public class FileTreeView extends JScrollPane {
             rootItems.add(scripts);
         }
         var mods = new ModTreeItems.Root(() -> new ModTreeItems.Snapshot(scope.catalog().state(), scope.sources(),
-                scope.changes().size()));
+                scope.changes().size(), Worlds.count(scope.profile().workspaceDirectory())));
         if (!catalog.modules().isEmpty() || scope.catalog().index().isPresent()) {
             rootItems.add(mods);
         }
@@ -335,6 +336,16 @@ public class FileTreeView extends JScrollPane {
     public CompletableFuture<Boolean> revealContent(String registry) {
         return this.tree.revealItemPath(ModTreeItems.ROOT,
                 registry.isEmpty() ? List.of(ModTreeItems.CONTENT) : List.of(ModTreeItems.CONTENT, registry));
+    }
+
+    /** Selects the Resource packs row of the Modpack tree. */
+    public CompletableFuture<Boolean> revealResourcePacks() {
+        return this.tree.revealItemPath(ModTreeItems.ROOT, List.of(ModTreeItems.RESOURCE_PACKS));
+    }
+
+    /** Selects the Worlds row of the Modpack tree. */
+    public CompletableFuture<Boolean> revealWorlds() {
+        return this.tree.revealItemPath(ModTreeItems.ROOT, List.of(ModTreeItems.WORLDS));
     }
 
     /** Selects the Key bindings row of the Modpack tree. */

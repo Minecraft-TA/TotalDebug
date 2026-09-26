@@ -1,6 +1,6 @@
 # The Modpack tree
 
-Status: design recorded 2026-09-25. Implemented: the Modpack root with Mods, Content, Configuration, Key bindings and Changes; the change record holds configuration settings, key bindings and resources. Every other row below arrives with the feature that gives it content; the tree never shows a row with nothing behind it.
+Status: design recorded 2026-09-25. Implemented: the Modpack root with Mods, Content, Configuration, Resource packs, Worlds, Key bindings and Changes; the change record holds configuration settings, key bindings and resources. Every other row below arrives with the feature that gives it content; the tree never shows a row with nothing behind it.
 
 ## Purpose
 
@@ -20,8 +20,8 @@ A pack-wide view belongs under Modpack, not under one of its mods. Views about o
 | Mods | Installed mods and other namespaces, later disabled mods | Catalog, runtime modules | Built in |
 | Content | Every registered block, item, entity type, fluid and sound event with the mod that registered it, by kind; later biomes, enchantments, tags, recipes and loot tables from the open world | Catalog | Built in |
 | Configuration | Every setting of every mod, modified ones by default; later `defaultconfigs` and configuration files NeoForge does not manage | Catalog, `config/`, worlds' `serverconfig/` | Built in |
-| Resource packs | Order, enabled packs, which files each pack overrides, the pack Companion manages | `resourcepacks/`, `options.txt`, captured pack stack | Built in |
-| Worlds | Server configuration and datapacks of each world, which world is open | `saves/` | Built in |
+| Resource packs | Enabled packs in the order the game applies them, then the rest of `resourcepacks/`; the selected pack's files beside the list, each naming the lower pack or mod it overrides | `resourcepacks/`, `options.txt`, the running game's pack stack | Built in |
+| Worlds | Each world, the one played last first and the open one marked; its datapacks with their state, and its server configuration files | `saves/`, each world's `level.dat` | Built in |
 | Key bindings | Every binding with its key, default, context and mod; collisions split into those on the same key press, modifier overlaps and equal keys in contexts that never meet; searchable by text, by key such as `ctrl+g`, or by pressing the key; keys are set in the running game, or in `options.txt` while it is closed, one binding or a selection at a time | Captured key mappings, contexts and key names, `options.txt` | Built in |
 | Game options | The rest of `options.txt` | `options.txt` | Built in |
 | Logs | `latest.log` and crash reports, linked to the classes and mods they name | `logs/`, `crash-reports/` | Built in |
