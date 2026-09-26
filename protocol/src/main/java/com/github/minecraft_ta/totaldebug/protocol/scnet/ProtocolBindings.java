@@ -30,9 +30,6 @@ public final class ProtocolBindings {
         processor.registerOutgoing(CompanionProtocol.PACK_STACK, PackStackMessage.class);
         processor.registerIncoming(CompanionProtocol.RELOAD, ReloadMessage.class, ReloadMessage::new);
         processor.registerOutgoing(CompanionProtocol.RELOAD_RESULT, ReloadResultMessage.class);
-        processor.registerIncoming(CompanionProtocol.SET_OVERLAY, SetOverlayMessage.class, SetOverlayMessage::new);
-        processor.registerIncoming(CompanionProtocol.SET_CONFIG_VALUE, SetConfigValueMessage.class, SetConfigValueMessage::new);
-        processor.registerOutgoing(CompanionProtocol.CONFIG_VALUE_RESULT, ConfigValueResultMessage.class);
     }
 
     public static void registerCompanion(IMessageProcessor processor) {
@@ -57,8 +54,5 @@ public final class ProtocolBindings {
         processor.registerIncoming(CompanionProtocol.PACK_STACK, PackStackMessage.class, PackStackMessage::new);
         processor.registerOutgoing(CompanionProtocol.RELOAD, ReloadMessage.class);
         processor.registerIncoming(CompanionProtocol.RELOAD_RESULT, ReloadResultMessage.class, ReloadResultMessage::new);
-        processor.registerOutgoing(CompanionProtocol.SET_OVERLAY, SetOverlayMessage.class);
-        processor.registerOutgoing(CompanionProtocol.SET_CONFIG_VALUE, SetConfigValueMessage.class);
-        processor.registerIncoming(CompanionProtocol.CONFIG_VALUE_RESULT, ConfigValueResultMessage.class, ConfigValueResultMessage::new);
     }
 }

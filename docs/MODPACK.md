@@ -20,13 +20,12 @@ A pack-wide view belongs under Modpack, not under one of its mods. Views about o
 | Mods | Installed mods and other namespaces, later disabled mods | Catalog, runtime modules | Built in |
 | Content | Every registered block, item, entity type, fluid and sound event with the mod that registered it, by kind; later tags, recipes, loot tables, biomes and enchantments, read from the current world | Catalog | Built in |
 | Configuration | Every setting of every mod, modified ones by default; later `defaultconfigs` and configuration files NeoForge does not manage | Catalog, `config/`, worlds' `serverconfig/` | Built in |
-| Resources | Every namespace joined as the game uses it: vanilla, the mods and the enabled packs in the game's order, each file with the copy that wins and what it overrides; each mod's Resources tab is the same view filtered to that mod | Mod files, `resourcepacks/`, captured pack stack | Built in |
-| Resource packs | Enabled packs in the order the game applies them, then the rest of `resourcepacks/`, and the pack Companion manages | `resourcepacks/`, `options.txt`, captured pack stack | Built in |
+| Resources | Files: every namespace joined as the game uses it, vanilla, the mods and the enabled packs in the game's order, each file with the copy that wins and what it overrides; each mod's Resources tab is the same view filtered to that mod. Packs: the enabled packs in the order the game applies them, then the rest of `resourcepacks/`, including the pack Companion manages; packs are ordered, enabled and disabled here, and choosing one filters Files | Mod files, `resourcepacks/`, `options.txt`, captured pack stack | Built in |
 | Key bindings | Every binding with its key, default, context and mod; collisions split into those on the same key press, modifier overlaps and equal keys in contexts that never meet; searchable by text, by key such as `ctrl+g`, or by pressing the key; keys are set in the running game, or in `options.txt` while it is closed, one binding or a selection at a time | Captured key mappings, contexts and key names, `options.txt` | Built in |
 | Game options | The rest of `options.txt` | `options.txt` | Built in |
 | Logs | `latest.log` and crash reports, linked to the classes and mods they name | `logs/`, `crash-reports/` | Built in |
 | Mixins | Mixins by target class, where several mods change the same member | Captured mixin configurations | Built in |
-| Changes | Every change Companion made, with its level, the value it replaced and a revert | Companion's change record | Built in |
+| Changes | Every change Companion made, with the value it replaced and a revert | Companion's change record | Built in |
 | Shader packs | The active shader pack and its options | `shaderpacks/` | Extension for Iris or Oculus |
 | Pack scripts | KubeJS and CraftTweaker scripts, reloaded through their mod | `kubejs/`, `scripts/` | Extension per scripting mod |
 | Global datapacks | Datapacks loaded for every world | Folder of Paxi, Open Loader or a similar mod | Extension per loader mod |
@@ -75,8 +74,8 @@ Built-in rows use the same point. Until the extension API exists, built-in rows 
 
 Changes becomes the one record of what Companion wrote, replacing per-view undo history as the lasting source:
 
-- **Entry:** what changed (a setting, a key binding, a resource, a texture), the level it was written at (the running game's memory or the pack's files), when, the value it replaced and the value written. See [RESOURCE_EDITING.md](RESOURCE_EDITING.md#change-record).
-- **Revert:** writes the replaced value back at the same level.
+- **Entry:** what changed (a setting, a key binding, a resource, a texture), when, the value it replaced and the value written. Every change is written to a file of the pack; see [RESOURCE_EDITING.md](RESOURCE_EDITING.md#change-record).
+- **Revert:** writes the replaced value back, or deletes a file Companion added.
 - **Storage:** kept per instance in `total-debug/changes.json`, so it survives restarts of Companion and the game.
 - **Views read from it:** the configuration table marks values edited by the user from this record, and the game's pending restarts are derived from it.
 
@@ -88,10 +87,9 @@ Editing a configuration file as text records one entry per setting it changed.
 |---|---|
 | Configuration editing | Modpack root, Mods, Configuration |
 | Editing configuration files as text | Changes |
-| Layered writes and text resources | Changes gains resources and what was tried in the game |
-| Resource packs | Resource packs |
-| Resources across the pack | Resources |
+| Text resources in the managed packs | Changes gains resources |
+| Resources across the pack | Resources, with its Packs tab |
 | The current world | World root: overview, game rules, datapacks |
-| Texture editing | Resource packs gain the managed pack's textures |
+| Texture editing | Resources gains the managed pack's textures |
 | Catalog and program insights | Mixins, Game options, Logs, Overview with update differences |
 | Extension API for Companion | Shader packs, Pack scripts, Global datapacks |

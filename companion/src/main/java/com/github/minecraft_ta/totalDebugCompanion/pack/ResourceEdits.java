@@ -7,9 +7,7 @@ import com.github.minecraft_ta.totalDebugCompanion.storage.ResourceOriginals;
 import com.github.minecraft_ta.totaldebug.protocol.message.PackStackPayload;
 import com.github.minecraft_ta.totaldebug.protocol.message.ReloadPayload;
 import com.github.minecraft_ta.totaldebug.protocol.message.ReloadResultPayload;
-import com.github.minecraft_ta.totaldebug.protocol.message.SetOverlayPayload;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ReloadMessage;
-import com.github.minecraft_ta.totaldebug.protocol.scnet.SetOverlayMessage;
 import com.github.minecraft_ta.totaldebug.storage.AtomicFiles;
 import com.github.tth05.scnet.message.AbstractMessage;
 import com.google.gson.JsonArray;
@@ -42,8 +40,8 @@ import java.util.function.Supplier;
 import java.util.zip.ZipFile;
 
 /**
- * Writes edited resources into the packs Companion manages, or tries them in the running game's memory, enters them in
- * the change record and makes the game use them (see docs/RESOURCE_EDITING.md). Assets go to
+ * Writes edited resources into the packs Companion manages, enters them in the change record and makes the game use
+ * them (see docs/RESOURCE_EDITING.md). Assets go to
  * {@code resourcepacks/TotalDebug}, data to {@code datapacks/TotalDebug} of the current world: the open one, or the one
  * played last while none is open. Files are written in the project's write queue, so the record holds every write
  * before it closes. Reloads asked for while one runs are merged into one more reload after it.
@@ -54,7 +52,7 @@ public final class ResourceEdits {
     private static final long RELOAD_MINUTES = 10;
 
     /**
-     * What a write did: when the game uses it, the pack folder it went to or null in the game's memory, and the problems
+     * What a write did: when the game uses it, the pack folder it went to, and the problems
      * the game's reload logged about it, or why the reload failed in {@code reloadFailure}, empty otherwise.
      */
     public record Saved(ConfigChanges.Effect effect, Path pack, List<String> problems, String reloadFailure) {
@@ -77,12 +75,8 @@ public final class ResourceEdits {
     private final ResourceOriginals originals;
     private final Executor writes;
     private final BooleanSupplier gameRunning;
-    /** Held while a try is entered and while a disconnect clears the tries, so neither outlives the other. */
-    private final Object connection = new Object();
     private final AtomicInteger requests = new AtomicInteger();
     private final Map<Integer, CompletableFuture<ReloadResultPayload>> waiting = new ConcurrentHashMap<>();
-    /** Resources tried in the game's memory, by path. */
-    private final Map<String, byte[]> tried = new ConcurrentHashMap<>();
     private volatile Predicate<AbstractMessage> game;
     private volatile PackStackPayload stack;
     private Batch running;
@@ -109,13 +103,9 @@ public final class ResourceEdits {
         this.game = Objects.requireNonNull(send, "send");
     }
 
-    /** The game closed: what was only in its memory has ended, and reloads it did not answer have failed. */
+    /** The game closed: reloads it did not answer have failed. */
     public void gameDisconnected() {
-        synchronized (this.connection) {
-            this.game = null;
-            this.tried.clear();
-            this.record.ended(ChangeRecord.Level.GAME);
-        }
+        this.game = null;
         this.stack = null;
         for (CompletableFuture<ReloadResultPayload> request : this.waiting.values()) {
             request.completeExceptionally(new IOException("The game disconnected before it finished reloading"));
@@ -167,53 +157,6 @@ public final class ResourceEdits {
         return Files.isRegularFile(file) ? Optional.of(Files.readAllBytes(file)) : Optional.empty();
     }
 
-    /** The content tried in the game's memory for a resource, or empty. */
-    public Optional<byte[]> tried(String path) {
-        return Optional.ofNullable(this.tried.get(path)).map(byte[]::clone);
-    }
-
-    /**
-     * Puts {@code content} into the game's in-memory pack and makes the game use it, without writing a file. Data needs
-     * an open world.
-     */
-    public CompletableFuture<Saved> tryInGame(String path, byte[] content) {
-        Objects.requireNonNull(content, "content");
-        Predicate<AbstractMessage> send = this.game;
-        if (send == null) return CompletableFuture.failedFuture(new IOException("Trying a resource in the game needs the game running"));
-        if (content.length > SetOverlayPayload.MAX_CONTENT_BYTES) {
-            return CompletableFuture.failedFuture(new IOException("The game takes at most " + SetOverlayPayload.MAX_CONTENT_BYTES
-                    + " bytes per resource; this one has " + content.length));
-        }
-        return write(() -> {
-            if (!path.startsWith("assets/") && Worlds.open(this.workspace) == null) {
-                throw new CompletionException(new IOException("Data is tried in an open world, and none is open"));
-            }
-            synchronized (this.connection) {
-                // A game that disconnected meanwhile has dropped its tries; this one must not outlive them.
-                if (this.game != send || !send.test(new SetOverlayMessage(new SetOverlayPayload(path, content)))) {
-                    throw new CompletionException(new IOException("The game is not connected"));
-                }
-                byte[] previous = this.tried.put(path, content.clone());
-                this.record.changed(new ChangeRecord.Resource(path, null), ChangeRecord.Level.GAME,
-                        ResourceOriginals.hash(previous), ResourceOriginals.hash(content));
-            }
-            return path;
-        }).thenCompose(ignored -> applyInGame(path)).thenApply(saved -> {
-            // A disconnect at any point ends the try, and the caller must not show it as still in the game.
-            if (!this.tried.containsKey(path)) throw new CompletionException(new IOException("The try ended before the game reloaded it"));
-            return saved;
-        });
-    }
-
-    /** Removes a resource from the game's in-memory pack; returns whether it held one. */
-    private boolean untry(String path) {
-        if (this.tried.remove(path) == null) return false;
-        Predicate<AbstractMessage> send = this.game;
-        if (send != null) send.test(new SetOverlayMessage(new SetOverlayPayload(path, null)));
-        this.record.dropped(new ChangeRecord.Resource(path, null), ChangeRecord.Level.GAME);
-        return true;
-    }
-
     /**
      * The title of an enabled pack above the managed pack that also supplies {@code path}, whose copy the game uses
      * instead; empty when none does or the game has not named its packs. Blocking.
@@ -262,11 +205,9 @@ public final class ResourceEdits {
                 Path file = pack.resolve(path);
                 byte[] previous = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
                 ChangeRecord.Resource target = new ChangeRecord.Resource(path, pack);
-                if (this.record.change(target, ChangeRecord.Level.PACK) == null) this.originals.keep(previous);
+                if (this.record.change(target) == null) this.originals.keep(previous);
                 AtomicFiles.replace(file, staged -> Files.write(staged, content));
-                this.record.changed(target, ChangeRecord.Level.PACK, ResourceOriginals.hash(previous), ResourceOriginals.hash(content));
-                // The saved file is what the game should show, not an earlier try above it.
-                untry(path);
+                this.record.changed(target, ResourceOriginals.hash(previous), ResourceOriginals.hash(content));
                 return pack;
             } catch (IOException exception) {
                 throw new CompletionException(exception);
@@ -274,18 +215,9 @@ public final class ResourceEdits {
         }).thenCompose(pack -> apply(path, pack));
     }
 
-    /**
-     * Puts back what the managed pack held before Companion first changed {@code change}, or removes a resource tried
-     * in the game, and makes the game use it.
-     */
+    /** Puts back what the managed pack held before Companion first changed {@code change}, and makes the game use it. */
     public CompletableFuture<Saved> revert(ChangeRecord.Change change) {
-        if (change.target() instanceof ChangeRecord.Resource target && change.level() == ChangeRecord.Level.GAME) {
-            return write(() -> {
-                untry(target.path());
-                return target.path();
-            }).thenCompose(this::applyInGame);
-        }
-        if (!(change.target() instanceof ChangeRecord.Resource target) || change.level() != ChangeRecord.Level.PACK) {
+        if (!(change.target() instanceof ChangeRecord.Resource target)) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Not a resource in the managed pack"));
         }
         return write(() -> {
@@ -294,7 +226,7 @@ public final class ResourceEdits {
                 Path file = target.location().resolve(target.path());
                 if (original == null) Files.deleteIfExists(file);
                 else AtomicFiles.replace(file, staged -> Files.write(staged, original));
-                this.record.changed(target, ChangeRecord.Level.PACK, change.current(), change.original());
+                this.record.changed(target, change.current(), change.original());
                 return target.location();
             } catch (IOException exception) {
                 throw new CompletionException(exception);
@@ -316,7 +248,7 @@ public final class ResourceEdits {
      * leaves the record. Blocking.
      */
     public boolean holds(ChangeRecord.Change change) {
-        if (!(change.target() instanceof ChangeRecord.Resource target) || target.location() == null) return true;
+        if (!(change.target() instanceof ChangeRecord.Resource target)) return true;
         Path file = target.location().resolve(target.path());
         String hash;
         try {
@@ -324,23 +256,8 @@ public final class ResourceEdits {
         } catch (IOException unreadable) {
             return true;
         }
-        this.record.observed(target, change.level(), hash, String::equals);
+        this.record.observed(target, hash, String::equals);
         return hash.equals(change.current());
-    }
-
-    /** Reloads what the running game needs to use a resource changed in its memory. */
-    private CompletableFuture<Saved> applyInGame(String path) {
-        if (this.game == null) {
-            return CompletableFuture.completedFuture(new Saved(ConfigChanges.Effect.GAME_STARTS, null, List.of(), ""));
-        }
-        if (ResourcePaths.apply(path) == ResourcePaths.Apply.WORLD_LOAD) {
-            return CompletableFuture.completedFuture(new Saved(ConfigChanges.Effect.REJOIN, null, List.of(), ""));
-        }
-        return reload(kind(path), path).handle((result, failure) -> {
-            if (failure != null) return new Saved(ConfigChanges.Effect.RESTART, null, List.of(), message(failure));
-            return new Saved(result.error().isEmpty() ? ConfigChanges.Effect.NOW : ConfigChanges.Effect.RESTART, null,
-                    result.problems(), result.error());
-        });
     }
 
     private static ReloadPayload.Kind kind(String path) {

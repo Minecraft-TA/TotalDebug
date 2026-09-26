@@ -2,7 +2,6 @@ package com.github.minecraft_ta.totaldebug.client.resource;
 
 import com.github.minecraft_ta.totaldebug.protocol.message.ReloadPayload;
 import com.github.minecraft_ta.totaldebug.protocol.message.ReloadResultPayload;
-import com.github.minecraft_ta.totaldebug.resource.GameOverlay;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.resources.ResourceLocation;
@@ -13,7 +12,6 @@ import net.minecraft.server.packs.resources.Resource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
@@ -22,7 +20,7 @@ import java.util.function.Predicate;
 /**
  * Reloads what Companion's edited resources need: the language, every client resource, or the singleplayer server's
  * data, as {@code /reload} does. The managed pack is enabled at the top of each stack first, so its files win; only
- * the game's in-memory pack ({@link GameOverlay}) stays above it.
+ * packs fixed at the top stay above it.
  */
 public final class ResourceReloads {
     private ResourceReloads() {
@@ -51,14 +49,6 @@ public final class ResourceReloads {
             answer.accept(new ReloadResultPayload(request.requestId(), millis, found,
                     failure == null ? "" : message(failure)));
         });
-    }
-
-    /** Reloads what showed the resources Companion tried in the game, once they are gone. Client thread only. */
-    public static void reloadAfterClearing(Set<String> paths) {
-        boolean assets = paths.stream().anyMatch(path -> path.startsWith("assets/"));
-        boolean data = paths.stream().anyMatch(path -> path.startsWith("data/"));
-        if (data && Minecraft.getInstance().getSingleplayerServer() != null) reloadData("");
-        if (assets) Minecraft.getInstance().reloadResourcePacks();
     }
 
     /** Enables the managed pack and reloads the language alone when that shows the edit, otherwise every resource. */
@@ -93,8 +83,7 @@ public final class ResourceReloads {
             ResourceLocation location = ResourceLocation.tryBuild(parts[1], parts[2]);
             if (location == null) return false;
             List<Resource> stack = Minecraft.getInstance().getResourceManager().getResourceStack(location);
-            if (stack.stream().noneMatch(resource -> resource.sourcePackId().equals(managedPack)
-                    || resource.sourcePackId().equals(GameOverlay.ID))) return false;
+            if (stack.stream().noneMatch(resource -> resource.sourcePackId().equals(managedPack))) return false;
         }
         return true;
     }

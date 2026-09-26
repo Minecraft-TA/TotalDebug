@@ -38,8 +38,7 @@ class ChangesPanelTest {
         PackCatalogService catalog = new PackCatalogService(paths);
         catalog.accept(CatalogFixtures.INVENTORY, paths.catalog(), Runnable::run);
         ChangeRecord record = ChangeRecord.inMemory();
-        record.changed(new ChangeRecord.Setting("testmod", "testmod-common.toml", file, "widgets.speed"),
-                ChangeRecord.Level.PACK, "9", "12");
+        record.changed(new ChangeRecord.Setting("testmod", "testmod-common.toml", file, "widgets.speed"), "9", "12");
         ChangesPanel[] panel = new ChangesPanel[1];
         SwingUtilities.invokeAndWait(() -> panel[0] = new ChangesPanel(catalog, new ConfigChanges(this.directory, record),
                 new KeyBindingControl(this.directory.resolve("options.txt"), record, () -> false, Runnable::run),
@@ -53,7 +52,7 @@ class ChangesPanelTest {
                 assertEquals(List.of("Test Mod", "testmod-common.toml", "widgets.speed"),
                         List.of(table.row(0).name(), table.row(1).name(), table.row(2).name()));
                 assertEquals("12", table.row(2).value());
-                String tooltip = ConfigSettingsTable.tooltip(table.row(2), null, "9", null);
+                String tooltip = ConfigSettingsTable.tooltip(table.row(2), null, "9");
                 assertTrue(tooltip.contains("Before your edit"), tooltip);
             });
 

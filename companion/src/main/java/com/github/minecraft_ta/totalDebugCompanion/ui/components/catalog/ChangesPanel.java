@@ -68,8 +68,8 @@ import java.util.function.Consumer;
 
 /**
  * Every change Companion made to the pack that is still in effect, with the value it replaced: configuration settings
- * under their mod and file, key bindings, resources in the packs Companion manages, and what was tried in the running
- * game's memory. A change is reverted from its row, with the others selected, or all at once. A change the pack no longer holds, because its original value was
+ * under their mod and file, key bindings and resources in the packs Companion manages. A change is reverted from its
+ * row, with the others selected, or all at once. A change the pack no longer holds, because its original value was
  * written back elsewhere, leaves the record when it is read.
  */
 public final class ChangesPanel extends JPanel {
@@ -92,21 +92,15 @@ public final class ChangesPanel extends JPanel {
         }
     }
 
-    /** A setting or resource tried in the game's memory: its name, what it is, and the value tried. */
-    private record GameChange(ChangeRecord.Change change, String name, String kind, String value) {
-    }
-
     private record Loaded(List<ConfigSettingsTable.Row> rows, Map<String, ConfigWriter.Target> targets,
                           Map<String, ChangeRecord.Change> changes, Map<String, Section> sections, List<KeyChange> keys,
-                          KeyBindings bindings, List<ResourceChange> resources, List<GameChange> game,
-                          List<String> problems) {
+                          KeyBindings bindings, List<ResourceChange> resources, List<String> problems) {
     }
 
     private final PackCatalogService catalog;
     private final ChangeRecord record;
     private final KeyBindingControl keyControl;
     private final ResourceEdits resourceEdits;
-    private final ConfigChanges configChanges;
     private final Consumer<NavigationTarget> navigator;
     private final ConfigWriter writer;
     private final Runnable removeRecordListener;
@@ -121,9 +115,6 @@ public final class ChangesPanel extends JPanel {
     private final ResourceChangesModel resourceModel = new ResourceChangesModel();
     private final JTable resourceTable = new JTable(this.resourceModel);
     private final JScrollPane resourcesScroll = new JScrollPane(this.resourceTable);
-    private final GameChangesModel gameModel = new GameChangesModel();
-    private final JTable gameTable = new JTable(this.gameModel);
-    private final JScrollPane gameScroll = new JScrollPane(this.gameTable);
     private final JTabbedPane tabs = new JTabbedPane();
     private final JLabel message = new JLabel();
     private final JPanel cards = new JPanel(new CardLayout());
@@ -132,7 +123,6 @@ public final class ChangesPanel extends JPanel {
     private Map<String, Section> sections = Map.of();
     private List<KeyChange> keys = List.of();
     private List<ResourceChange> resources = List.of();
-    private List<GameChange> game = List.of();
     private KeyBindings bindings;
     private String problem = "";
     private String status = "";
@@ -145,7 +135,6 @@ public final class ChangesPanel extends JPanel {
         this.record = configChanges.record();
         this.keyControl = Objects.requireNonNull(keyControl, "keyControl");
         this.resourceEdits = Objects.requireNonNull(resourceEdits, "resourceEdits");
-        this.configChanges = configChanges;
         this.navigator = Objects.requireNonNull(navigator, "navigator");
         this.writer = new ConfigWriter(configChanges, this::setStatus, this::load);
 
@@ -172,10 +161,8 @@ public final class ChangesPanel extends JPanel {
         this.settingsScroll.setBorder(BorderFactory.createEmptyBorder());
         this.keysScroll.setBorder(BorderFactory.createEmptyBorder());
         this.resourcesScroll.setBorder(BorderFactory.createEmptyBorder());
-        this.gameScroll.setBorder(BorderFactory.createEmptyBorder());
         configureKeyTable();
         configureResourceTable();
-        configureGameTable();
         this.cards.add(this.tabs, TABS_CARD);
         this.message.setVerticalAlignment(JLabel.TOP);
         this.message.setBorder(UiMetrics.messagePadding());
@@ -203,7 +190,6 @@ public final class ChangesPanel extends JPanel {
         TypeToFilter.install(this.table, this.filter);
         TypeToFilter.install(this.keyTable, this.filter);
         TypeToFilter.install(this.resourceTable, this.filter);
-        TypeToFilter.install(this.gameTable, this.filter);
         this.removeRecordListener = this.record.addListener(() -> SwingUtilities.invokeLater(this::load));
         addHierarchyListener(event -> {
             if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) load();
@@ -298,28 +284,6 @@ public final class ChangesPanel extends JPanel {
         });
     }
 
-    private void configureGameTable() {
-        this.gameTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        Tables.configure(this.gameTable);
-        this.gameTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            @Override
-            public Component getTableCellRendererComponent(JTable table, Object value, boolean selected, boolean focused,
-                                                           int row, int column) {
-                super.getTableCellRendererComponent(table, value, selected, false, row, column);
-                setBorder(UiMetrics.cellPadding());
-                setForeground(selected ? table.getSelectionForeground()
-                        : column == 0 ? ThemeColors.text() : ThemeColors.secondaryText());
-                return this;
-            }
-        });
-        ContextMenus.installTable(this.gameTable, this::gameMenu);
-        revertOnDelete(this.gameTable, () -> {
-            List<GameChange> selected = new ArrayList<>();
-            for (int viewRow : this.gameTable.getSelectedRows()) selected.add(this.gameModel.shown.get(viewRow));
-            if (!selected.isEmpty()) report(revertInGame(selected));
-        });
-    }
-
     /** Reverts the selected rows of {@code table} with Delete, the removal key the menus name beside Revert. */
     private static void revertOnDelete(JTable table, Runnable revert) {
         table.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "revertChanges");
@@ -331,47 +295,9 @@ public final class ChangesPanel extends JPanel {
         });
     }
 
-    private JPopupMenu gameMenu(int row) {
-        if (row < 0) return null;
-        List<GameChange> selected = new ArrayList<>();
-        for (int viewRow : this.gameTable.getSelectedRows()) selected.add(this.gameModel.shown.get(viewRow));
-        JPopupMenu menu = new JPopupMenu();
-        if (selected.size() > 1) {
-            menu.add(ContextMenus.action("Revert " + selected.size(), null, "DELETE", () -> report(revertInGame(selected))));
-            return menu;
-        }
-        GameChange change = this.gameModel.shown.get(row);
-        menu.add(ContextMenus.action("Revert", null, "DELETE", () -> report(revertInGame(List.of(change)))));
-        return menu;
-    }
-
     /** Shows what {@code reverted} completes with, which is empty unless something failed. */
     private void report(CompletableFuture<String> reverted) {
         reverted.thenAccept(failure -> SwingUtilities.invokeLater(() -> setStatus(failure)));
-    }
-
-    /** Puts back what the game used before the tries; completes with what failed, or empty. */
-    private CompletableFuture<String> revertInGame(List<GameChange> reverted) {
-        List<CompletableFuture<?>> requests = new ArrayList<>();
-        for (GameChange change : reverted) {
-            requests.add(change.change().target() instanceof ChangeRecord.Setting
-                    ? this.configChanges.gameValues().revert(change.change())
-                    : this.resourceEdits.revert(change.change()));
-        }
-        return CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new)).handle((ignored, failure) -> {
-            List<String> failed = new ArrayList<>();
-            for (int index = 0; index < requests.size(); index++) {
-                CompletableFuture<?> request = requests.get(index);
-                String name = reverted.get(index).name();
-                if (request.isCompletedExceptionally()) {
-                    Throwable cause = request.exceptionNow();
-                    failed.add(name + ": " + (cause.getCause() == null ? cause.getMessage() : cause.getCause().getMessage()));
-                } else if (request.join() instanceof ResourceEdits.Saved saved && !saved.reloadFailure().isEmpty()) {
-                    failed.add(name + ": " + saved.reloadFailure());
-                }
-            }
-            return failed.isEmpty() ? "" : "Not reverted: " + String.join("; ", failed);
-        });
     }
 
     private JPopupMenu resourceMenu(int row) {
@@ -455,12 +381,7 @@ public final class ChangesPanel extends JPanel {
         Map<String, List<ChangeRecord.Change>> byMod = new HashMap<>();
         List<ChangeRecord.Change> keyChanges = new ArrayList<>();
         List<ChangeRecord.Change> resourceChanges = new ArrayList<>();
-        List<GameChange> game = new ArrayList<>();
         for (ChangeRecord.Change change : recorded) {
-            if (change.level() == ChangeRecord.Level.GAME) {
-                game.add(gameChange(change, index));
-                continue;
-            }
             switch (change.target()) {
                 case ChangeRecord.Setting setting -> byMod.computeIfAbsent(setting.modId(), ignored -> new ArrayList<>()).add(change);
                 case ChangeRecord.KeyBinding ignored -> keyChanges.add(change);
@@ -500,7 +421,7 @@ public final class ChangesPanel extends JPanel {
                         problems.add(key + " is no longer in " + file.getFileName());
                         continue;
                     }
-                    this.record.observed(change.target(), ChangeRecord.Level.PACK, literal, ConfigEdit::sameValue);
+                    this.record.observed(change.target(), literal, ConfigEdit::sameValue);
                     if (ConfigEdit.sameValue(literal, change.original())) continue;
                     PackCatalog.ConfigSetting setting = setting(described, key);
                     ConfigSettingsTable.Row row = new ConfigSettingsTable.Row(2, filePath + "." + key, key, setting.comment(),
@@ -530,7 +451,7 @@ public final class ChangesPanel extends JPanel {
             // A binding the catalog does not describe still has its line in options.txt.
             KeyBindings.Assignment current = binding != null ? binding.current()
                     : options.getOrDefault(name, KeyBindings.Assignment.decode(change.current()));
-            this.record.observed(change.target(), ChangeRecord.Level.PACK, current.encode(), String::equals);
+            this.record.observed(change.target(), current.encode(), String::equals);
             if (current.encode().equals(change.original())) continue;
             String mod = binding == null || index == null ? "" : modName(index, index.keyBindingOwner(binding.spec()));
             keys.add(new KeyChange(name, binding == null ? name : binding.name(), current,
@@ -539,26 +460,13 @@ public final class ChangesPanel extends JPanel {
         List<ResourceChange> resources = new ArrayList<>();
         for (ChangeRecord.Change change : resourceChanges) {
             ChangeRecord.Resource target = (ChangeRecord.Resource) change.target();
-            if (target.location() == null) continue;
             boolean held = this.resourceEdits.holds(change);
-            if (this.record.change(target, change.level()) == null) continue;
+            if (this.record.change(target) == null) continue;
             String name = target.path().substring(target.path().indexOf('/') + 1);
             resources.add(new ResourceChange(change, name, packName(target.location()), held));
         }
         resources.sort(Comparator.comparing(ResourceChange::name));
-        game.sort(Comparator.comparing(GameChange::name));
-        return new Loaded(rows, targets, changes, sections, keys, bindings, resources, game, problems);
-    }
-
-    /** A change in the game's memory as a row: a setting by its mod and key, a resource by its path. */
-    private static GameChange gameChange(ChangeRecord.Change change, CatalogIndex index) {
-        return switch (change.target()) {
-            case ChangeRecord.Setting setting -> new GameChange(change, setting.setting(),
-                    "Setting of " + modName(index, setting.modId()), change.current());
-            case ChangeRecord.Resource resource -> new GameChange(change, resource.path().substring(resource.path().indexOf('/') + 1),
-                    resource.assets() ? "Resource" : "Data", "");
-            case ChangeRecord.KeyBinding binding -> new GameChange(change, binding.name(), "Key binding", change.current());
-        };
+        return new Loaded(rows, targets, changes, sections, keys, bindings, resources, problems);
     }
 
     /** The managed pack a folder is: the resource pack, or the datapack of a world. */
@@ -617,16 +525,13 @@ public final class ChangesPanel extends JPanel {
         this.sections = loaded.sections();
         this.keys = loaded.keys();
         this.resources = loaded.resources();
-        this.game = loaded.game();
         this.bindings = loaded.bindings();
         this.problem = String.join("; ", loaded.problems());
         showNotice();
         this.table.show(loaded.rows(), true, true);
         this.keyModel.setChanges(loaded.keys());
         this.resourceModel.setChanges(loaded.resources());
-        this.gameModel.setChanges(loaded.game());
-        this.revertAll.setEnabled(!loaded.changes().isEmpty() || !loaded.keys().isEmpty() || !loaded.resources().isEmpty()
-                || !loaded.game().isEmpty());
+        this.revertAll.setEnabled(!loaded.changes().isEmpty() || !loaded.keys().isEmpty() || !loaded.resources().isEmpty());
         this.tabs.removeAll();
         if (!loaded.changes().isEmpty()) {
             this.tabs.addTab("Configuration", SubjectIcons.tab(ModTab.CONFIGURATION), this.settingsScroll);
@@ -639,10 +544,6 @@ public final class ChangesPanel extends JPanel {
         if (!loaded.resources().isEmpty()) {
             this.tabs.addTab("Resources", SubjectIcons.tab(ModTab.RESOURCES), this.resourcesScroll);
             TabTitles.setCounted(this.tabs, this.tabs.getTabCount() - 1, "Resources", loaded.resources().size());
-        }
-        if (!loaded.game().isEmpty()) {
-            this.tabs.addTab("In the game", Icons.RUN, this.gameScroll);
-            TabTitles.setCounted(this.tabs, this.tabs.getTabCount() - 1, "In the game", loaded.game().size());
         }
         applyFilter();
     }
@@ -665,7 +566,7 @@ public final class ChangesPanel extends JPanel {
 
     /** Writes every original value back, after asking. */
     private void revertAll() {
-        int total = this.changes.size() + this.keys.size() + this.resources.size() + this.game.size();
+        int total = this.changes.size() + this.keys.size() + this.resources.size();
         if (total == 0) return;
         int answer = JOptionPane.showConfirmDialog(this,
                 "Put back the original value of " + total + (total == 1 ? " change?" : " changes?"),
@@ -676,17 +577,13 @@ public final class ChangesPanel extends JPanel {
             ConfigWriter.Target target = this.targets.get(path);
             if (target != null) files.put(target, change);
         });
-        CompletableFuture<String> inGame = revertInGame(this.game);
-        // Memory first: a file written back replaces the game's memory, while a late in-memory revert would outlast it.
-        CompletableFuture<String> settings = inGame.thenCompose(ignored -> {
-            List<CompletableFuture<String>> writes = new ArrayList<>();
-            files.forEach((target, change) -> writes.add(this.writer.revert(target, change.current(), change.original())));
-            return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new)).thenApply(done -> {
-                List<String> failed = writes.stream().map(CompletableFuture::join).filter(failure -> !failure.isEmpty()).toList();
-                return failed.isEmpty() ? "" : "Not reverted: " + String.join("; ", failed);
-            });
+        List<CompletableFuture<String>> writes = new ArrayList<>();
+        files.forEach((target, change) -> writes.add(this.writer.revert(target, change.current(), change.original())));
+        CompletableFuture<String> settings = CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new)).thenApply(done -> {
+            List<String> failed = writes.stream().map(CompletableFuture::join).filter(failure -> !failure.isEmpty()).toList();
+            return failed.isEmpty() ? "" : "Not reverted: " + String.join("; ", failed);
         });
-        List<CompletableFuture<String>> reverts = List.of(revert(this.keys), revertResources(this.resources), inGame, settings);
+        List<CompletableFuture<String>> reverts = List.of(revert(this.keys), revertResources(this.resources), settings);
         // One status once every kind is done, so a later success never hides an earlier failure.
         report(CompletableFuture.allOf(reverts.toArray(CompletableFuture[]::new)).thenApply(ignored -> String.join("; ",
                 reverts.stream().map(CompletableFuture::join).filter(failure -> !failure.isEmpty()).toList())));
@@ -744,7 +641,6 @@ public final class ChangesPanel extends JPanel {
         this.table.filter(query, false);
         this.keyModel.filter(query.strip().toLowerCase(Locale.ROOT));
         this.resourceModel.filter(query.strip().toLowerCase(Locale.ROOT));
-        this.gameModel.filter(query.strip().toLowerCase(Locale.ROOT));
         boolean empty = this.tabs.getTabCount() == 0;
         this.message.setText(!query.isBlank() ? "No change matches the filter." : "Companion has not changed anything in this pack.");
         ((CardLayout) this.cards.getLayout()).show(this.cards, empty ? MESSAGE_CARD : TABS_CARD);
@@ -757,54 +653,6 @@ public final class ChangesPanel extends JPanel {
 
     public void dispose() {
         this.removeRecordListener.run();
-    }
-
-    private final class GameChangesModel extends AbstractTableModel {
-        private List<GameChange> all = List.of();
-        private List<GameChange> shown = List.of();
-        private String query = "";
-
-        void setChanges(List<GameChange> changes) {
-            this.all = List.copyOf(changes);
-            filter(this.query);
-        }
-
-        void filter(String query) {
-            this.query = query;
-            this.shown = this.all.stream().filter(change -> query.isEmpty()
-                    || change.name().toLowerCase(Locale.ROOT).contains(query)
-                    || change.kind().toLowerCase(Locale.ROOT).contains(query)).toList();
-            fireTableDataChanged();
-        }
-
-        @Override
-        public int getRowCount() {
-            return this.shown.size();
-        }
-
-        @Override
-        public int getColumnCount() {
-            return 3;
-        }
-
-        @Override
-        public String getColumnName(int column) {
-            return switch (column) {
-                case 0 -> "Name";
-                case 1 -> "Kind";
-                default -> "Value";
-            };
-        }
-
-        @Override
-        public Object getValueAt(int row, int column) {
-            GameChange change = this.shown.get(row);
-            return switch (column) {
-                case 0 -> change.name();
-                case 1 -> change.kind();
-                default -> change.value();
-            };
-        }
     }
 
     private final class ResourceChangesModel extends AbstractTableModel {

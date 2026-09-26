@@ -67,7 +67,6 @@ public final class ConfigChanges {
 
     private final Path workspace;
     private final ChangeRecord record;
-    private final ConfigGameValues gameValues;
     private final Map<Key, Pending> pending = new ConcurrentHashMap<>();
     /** One write at a time for the project, so writes to the same file never interleave. */
     private final ExecutorService writes = Executors.newSingleThreadExecutor(task ->
@@ -80,7 +79,6 @@ public final class ConfigChanges {
     public ConfigChanges(Path workspace, ChangeRecord record) {
         this.workspace = workspace;
         this.record = Objects.requireNonNull(record, "record");
-        this.gameValues = new ConfigGameValues(record);
     }
 
     public ChangeRecord record() {
@@ -94,11 +92,6 @@ public final class ConfigChanges {
         } catch (RejectedExecutionException closed) {
             return CompletableFuture.failedFuture(new IOException("The project is closing; the change was not written"));
         }
-    }
-
-    /** Values tried in the running game's memory without writing their file. */
-    public ConfigGameValues gameValues() {
-        return this.gameValues;
     }
 
     /**
@@ -147,7 +140,6 @@ public final class ConfigChanges {
     public void gameDisconnected() {
         this.connected = false;
         if (!gameLockHeld()) this.pending.clear();
-        this.gameValues.gameDisconnected();
     }
 
     /** Whether a game runs in the instance, connected or not. Blocking; it looks at the game's lock. */
@@ -173,21 +165,12 @@ public final class ConfigChanges {
      */
     public Effect edited(ChangeRecord.Setting target, PackCatalog.ConfigType type, PackCatalog.Restart restart,
                          String previous, String written) {
-        this.record.changed(target, ChangeRecord.Level.PACK, previous, written);
+        this.record.changed(target, previous, written);
         Key key = new Key(target.file(), target.setting());
         Pending earlier = this.pending.get(key);
         Location location = location(target.file());
         Path world = location == Location.WORLD ? world(key.file()) : null;
         Effect effect = effect(type, restart, location, world);
-        // The game read the written file, which replaces every value tried in its memory for that file.
-        if (effect == Effect.NOW) {
-            for (ChangeRecord.Change change : this.record.changes()) {
-                if (change.level() == ChangeRecord.Level.GAME && change.target() instanceof ChangeRecord.Setting tried
-                        && tried.file().equals(target.file())) {
-                    this.record.dropped(tried, ChangeRecord.Level.GAME);
-                }
-            }
-        }
         if (!effect.pending()) {
             this.pending.remove(key);
         } else if (earlier != null && earlier.applied().equals(written)) {

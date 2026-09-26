@@ -6,9 +6,7 @@ import com.github.minecraft_ta.totalDebugCompanion.storage.ResourceOriginals;
 import com.github.minecraft_ta.totaldebug.protocol.message.PackStackPayload;
 import com.github.minecraft_ta.totaldebug.protocol.message.ReloadPayload;
 import com.github.minecraft_ta.totaldebug.protocol.message.ReloadResultPayload;
-import com.github.minecraft_ta.totaldebug.protocol.message.SetOverlayPayload;
 import com.github.minecraft_ta.totaldebug.protocol.scnet.ReloadMessage;
-import com.github.minecraft_ta.totaldebug.protocol.scnet.SetOverlayMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -156,76 +154,6 @@ class ResourceEditsTest {
         edits.answered(new ReloadResultPayload(merged.requestId(), 900, List.of("Unable to load model testmod:block/gear"), ""));
         assertEquals(List.of("Unable to load model testmod:block/gear"), second.get(5, TimeUnit.SECONDS).problems());
         assertEquals(ConfigChanges.Effect.NOW, third.get(5, TimeUnit.SECONDS).effect());
-    }
-
-    @Test
-    void aTryInTheGameIsSentBeforeItsReloadAndEndsWhenTheFileIsSaved() throws Exception {
-        ChangeRecord record = ChangeRecord.inMemory();
-        ResourceEdits edits = edits(record);
-        edits.packStack(STACK);
-        List<Object> sent = new CopyOnWriteArrayList<>();
-        edits.gameConnected(message -> {
-            if (message instanceof ReloadMessage reload) {
-                sent.add(reload.payload());
-                edits.answered(new ReloadResultPayload(reload.payload().requestId(), 5, List.of(), ""));
-            } else if (message instanceof SetOverlayMessage overlay) {
-                sent.add(overlay.payload());
-            }
-            return true;
-        });
-
-        ResourceEdits.Saved tried = edits.tryInGame(LANG, bytes("{\"a\":\"tried\"}")).get(5, TimeUnit.SECONDS);
-
-        assertEquals(ConfigChanges.Effect.NOW, tried.effect());
-        assertEquals(new SetOverlayPayload(LANG, bytes("{\"a\":\"tried\"}")), sent.get(0));
-        assertTrue(sent.get(1) instanceof ReloadPayload);
-        assertEquals("{\"a\":\"tried\"}", new String(edits.tried(LANG).orElseThrow(), StandardCharsets.UTF_8));
-        assertEquals(ChangeRecord.Level.GAME, record.changes().getFirst().level());
-        assertFalse(Files.exists(this.directory.resolve("resourcepacks/TotalDebug").resolve(LANG)), "a try writes no file");
-
-        edits.save(LANG, bytes("{\"a\":\"saved\"}")).get(5, TimeUnit.SECONDS);
-        assertTrue(sent.contains(new SetOverlayPayload(LANG, null)), "saving removes the try from the game");
-        assertTrue(edits.tried(LANG).isEmpty());
-        assertEquals(1, record.size());
-        assertEquals(ChangeRecord.Level.PACK, record.changes().getFirst().level());
-    }
-
-    @Test
-    void aTryNeedsTheGameAndEndsWithIt() throws Exception {
-        ChangeRecord record = ChangeRecord.inMemory();
-        ResourceEdits edits = edits(record);
-        Throwable failure = edits.tryInGame(LANG, bytes("{}")).handle((ignored, thrown) -> thrown).join();
-        assertTrue(failure.getMessage().contains("needs the game running"), failure.getMessage());
-
-        edits.gameConnected(message -> {
-            if (message instanceof ReloadMessage reload) {
-                edits.answered(new ReloadResultPayload(reload.payload().requestId(), 5, List.of(), ""));
-            }
-            return true;
-        });
-        edits.tryInGame(LANG, bytes("{}")).get(5, TimeUnit.SECONDS);
-        assertEquals(1, record.size());
-        edits.gameDisconnected();
-        assertEquals(0, record.size());
-        assertTrue(edits.tried(LANG).isEmpty());
-    }
-
-    @Test
-    void aTryThatMeetsADisconnectIsNotKept() throws Exception {
-        ChangeRecord record = ChangeRecord.inMemory();
-        ResourceEdits edits = edits(record);
-        Thread[] disconnect = new Thread[1];
-        edits.gameConnected(message -> {
-            // The game goes away while the overlay is on its way; the disconnect arrives on the transport's thread.
-            if (disconnect[0] == null) disconnect[0] = Thread.ofPlatform().start(edits::gameDisconnected);
-            return true;
-        });
-
-        Throwable failure = edits.tryInGame(LANG, bytes("{}")).handle((ignored, thrown) -> thrown).join();
-        disconnect[0].join();
-        assertTrue(failure != null && failure.getMessage().contains("ended"), String.valueOf(failure));
-        assertTrue(edits.tried(LANG).isEmpty(), "the disconnect ends the try, whichever of them came first");
-        assertEquals(0, record.size());
     }
 
     @Test

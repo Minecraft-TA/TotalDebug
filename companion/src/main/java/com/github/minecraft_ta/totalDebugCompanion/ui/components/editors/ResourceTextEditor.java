@@ -20,31 +20,26 @@ import java.awt.Color;
 import java.awt.FlowLayout;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * A text resource of the pack, edited in place. It shows what the running game uses: a copy tried in its memory, the
- * managed pack's copy, or the file that was opened. Try in Game puts the text into the game's memory without writing a
- * file; Save (Ctrl+S) checks the text, writes it into the pack Companion manages and ends a try. Both reload what the
- * game needs, and the bar tells where the text comes from, when the game uses it and what its reload reported.
+ * A text resource of the pack, edited in place. It shows the copy the game uses: the managed pack's, or the file that
+ * was opened. Save (Ctrl+S) checks the text, writes it into the pack Companion manages and reloads what the game needs;
+ * the bar tells where the text comes from, when the game uses it and what its reload reported. The Changes page
+ * reverts a saved edit, and the editor follows it.
  */
 final class ResourceTextEditor extends JPanel {
     private static final Pattern LINE = Pattern.compile("line (\\d+)");
 
-    /**
-     * The managed pack the text is saved in, its copy there or null, the copy tried in the game or null, and a pack above
-     * the managed one that supplies the file too, or null.
-     */
-    private record Found(Path pack, String managed, String tried, String overriddenBy) {
+    /** The managed pack the text is saved in, its copy there or null, and a pack above it that supplies the file too, or null. */
+    private record Found(Path pack, String managed, String overriddenBy) {
     }
 
     private final String path;
@@ -53,24 +48,20 @@ final class ResourceTextEditor extends JPanel {
     private final EditableTextPanel text;
     private final JLabel state = new JLabel();
     private final JLabel notice = new JLabel();
-    private final JButton tryInGame = new JButton("Try in Game", Icons.RUN);
     private final JButton save = new JButton("Save", Icons.SAVE);
     private final JButton discard = new JButton("Discard", Icons.REVERT);
-    private final JButton revertInGame = new JButton("Revert in Game", Icons.REVERT);
     private Supplier<Color> noticeColor = ThemeColors::secondaryText;
     /** The text of the file that was opened, which the pack supplies while the managed pack holds no copy. */
     private final String openedText;
     /** Stops following the change record. */
     private final Runnable stopListening;
-    /** The text the pack supplies: the managed pack's copy, or the opened file's. */
-    private String packText;
-    /** This resource's entries in the change record when the copies were last read. */
-    private List<ChangeRecord.Change> seen;
-    /** The text tried in the game, or null. */
-    private String triedText;
     /** The managed pack the opened file lies in, which stays the target, or null to save into the current world's. */
     private final Path opened;
-    /** The managed pack the shown copies were read from, or null until they are read. */
+    /** The text the pack supplies: the managed pack's copy, or the opened file's. */
+    private String packText;
+    /** This resource's entry in the change record when the copies were last read, or null. */
+    private ChangeRecord.Change seen;
+    /** The managed pack the shown copy was read from, or null until it is read. */
     private Path pack;
     /** The managed pack the text is saved in, as the bar names it. */
     private String packName = "the TotalDebug pack";
@@ -96,21 +87,13 @@ final class ResourceTextEditor extends JPanel {
         this.text = new EditableTextPanel(content.syntaxStyle(), this::changed, this::save);
         this.text.load(content.value());
 
-        this.tryInGame.setToolTipText(Tooltip.action("Try in Game", null)
-                .text("Checks the text and puts it into the running game's memory until the game closes; writes no file").html());
-        this.tryInGame.addActionListener(event -> tryInGame());
         this.save.setToolTipText(Tooltip.action("Save", "Ctrl+S").text(path.startsWith("assets/")
                 ? "Checks the text, writes it into the TotalDebug resource pack and reloads it in the game"
                 : "Checks the text, writes it into the TotalDebug datapack of the current world and reloads it in the game").html());
         this.save.addActionListener(event -> save());
         this.discard.setToolTipText(Tooltip.action("Discard", null).text("Drops the unsaved changes to the text").html());
         this.discard.addActionListener(event -> discard());
-        this.revertInGame.setToolTipText(Tooltip.action("Revert in Game", null)
-                .text("Removes the tried text from the game's memory, so it uses the pack's copy again").html());
-        this.revertInGame.addActionListener(event -> revertInGame());
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        actions.add(this.revertInGame);
-        actions.add(this.tryInGame);
         actions.add(this.save);
         actions.add(this.discard);
         ThemeColors.keepForeground(this.state, ThemeColors::secondaryText);
@@ -131,32 +114,30 @@ final class ResourceTextEditor extends JPanel {
         changed();
         this.seen = recorded();
         readCopies();
-        // A revert on the Changes page, or a disconnect that ends a try, changes what the game uses.
+        // A revert on the Changes page changes what the game uses.
         this.stopListening = edits.record().addListener(() -> SwingUtilities.invokeLater(this::recordChanged));
     }
 
-    /** Reads the copies again when this resource's entries in the change record changed. */
+    /** Reads the copies again when this resource's entry in the change record changed. */
     private void recordChanged() {
         if (this.disposed) return;
-        List<ChangeRecord.Change> now = recorded();
-        if (now.equals(this.seen)) return;
+        ChangeRecord.Change now = recorded();
+        if (Objects.equals(now, this.seen)) return;
         this.seen = now;
         // A write of this editor shows its own result when it completes.
         if (!this.busy) readCopies();
     }
 
-    /** This resource's entries in the change record: in its managed pack once that is known, and tried in the game. */
-    private List<ChangeRecord.Change> recorded() {
-        ChangeRecord record = this.edits.record();
-        return Arrays.asList(this.pack == null ? null : record.change(new ChangeRecord.Resource(this.path, this.pack),
-                ChangeRecord.Level.PACK), record.change(new ChangeRecord.Resource(this.path, null), ChangeRecord.Level.GAME));
+    /** This resource's entry in the change record for its managed pack, or null while it has none or the pack is not known. */
+    private ChangeRecord.Change recorded() {
+        return this.pack == null ? null : this.edits.record().change(new ChangeRecord.Resource(this.path, this.pack));
     }
 
     EditableTextPanel textPanel() {
         return this.text;
     }
 
-    /** Shows the copy the game uses instead of the opened file's, and names a pack that overrides the managed one. */
+    /** Shows the managed pack's copy instead of the opened file's, and names a pack that overrides the managed one. */
     private void readCopies() {
         int started = this.writes;
         CompletableFuture.supplyAsync(() -> {
@@ -164,7 +145,6 @@ final class ResourceTextEditor extends JPanel {
                 // Without an opened pack, the current world's is looked up each time: the player can open another world.
                 Path pack = this.opened != null ? this.opened : this.edits.pack(this.path);
                 return new Found(pack, this.edits.managed(pack, this.path).map(ResourceTextEditor::text).orElse(null),
-                        this.edits.tried(this.path).map(ResourceTextEditor::text).orElse(null),
                         this.edits.overriddenBy(this.path).orElse(null));
             } catch (Exception exception) {
                 throw new CompletionException(exception);
@@ -179,9 +159,8 @@ final class ResourceTextEditor extends JPanel {
             // Without a managed copy, such as after a revert, the pack supplies the opened file's text again.
             this.managed = found.managed() != null;
             this.packText = this.managed ? found.managed() : this.openedText;
-            this.triedText = found.tried();
-            if (!this.text.modified()) this.text.load(shown());
-            else this.text.markSaved(shown());
+            if (!this.text.modified()) this.text.load(this.packText);
+            else this.text.markSaved(this.packText);
             showState("");
             if (found.overriddenBy() != null) {
                 showNotice(found.overriddenBy() + " is above the TotalDebug pack and supplies this file too, so the game shows its copy",
@@ -191,7 +170,7 @@ final class ResourceTextEditor extends JPanel {
         }));
     }
 
-    /** Names the managed pack the shown text belongs to, and follows its entries in the change record. */
+    /** Names the managed pack the shown text belongs to, and follows its entry in the change record. */
     private void showPack(Path pack) {
         this.pack = pack;
         this.packName = packName(pack);
@@ -213,25 +192,17 @@ final class ResourceTextEditor extends JPanel {
         return new String(content, StandardCharsets.UTF_8);
     }
 
-    /** The text the game uses: the tried copy, or the pack's. */
-    private String shown() {
-        return this.triedText != null ? this.triedText : this.packText;
-    }
-
     private void changed() {
-        String current = this.text.text();
-        boolean differsFromGame = !current.equals(shown());
-        this.tryInGame.setVisible(differsFromGame);
-        this.save.setVisible(!current.equals(this.packText));
-        this.discard.setVisible(differsFromGame);
-        this.revertInGame.setVisible(this.triedText != null);
-        for (JButton button : List.of(this.tryInGame, this.save, this.discard, this.revertInGame)) button.setEnabled(!this.busy);
+        boolean edited = !this.text.text().equals(this.packText);
+        this.save.setVisible(edited);
+        this.discard.setVisible(edited);
+        this.save.setEnabled(!this.busy);
+        this.discard.setEnabled(!this.busy);
     }
 
-    /** Names where the text the game uses comes from, followed by {@code detail} when it is not empty. */
+    /** Names where the text comes from, followed by {@code detail} when it is not empty. */
     private void showState(String detail) {
-        String source = this.triedText != null ? "Tried in the game"
-                : this.managed ? "Edited in " + this.packName : "From " + this.origin;
+        String source = this.managed ? "Edited in " + this.packName : "From " + this.origin;
         this.state.setText(detail.isEmpty() ? source : source + ", " + detail);
     }
 
@@ -246,65 +217,35 @@ final class ResourceTextEditor extends JPanel {
         return null;
     }
 
-    /** Checks the text and writes it into the managed pack. */
+    /** Checks the text, writes it into the managed pack, then shows what the game uses and what its reload reported. */
     void save() {
         if (this.busy || this.text.text().equals(this.packText)) return;
         String edited = checked();
         if (edited == null) return;
-        run(this.edits.save(this.path, this.opened, edited.getBytes(StandardCharsets.UTF_8)), "Not saved: ", saved -> {
-            showPack(saved.pack());
-            this.packText = edited;
-            this.managed = true;
-            this.triedText = null;
-        });
-    }
-
-    /** Checks the text and puts it into the game's memory. */
-    void tryInGame() {
-        if (this.busy || this.text.text().equals(shown())) return;
-        String edited = checked();
-        if (edited == null) return;
-        run(this.edits.tryInGame(this.path, edited.getBytes(StandardCharsets.UTF_8)), "Not tried: ",
-                saved -> this.triedText = edited);
-    }
-
-    /** Removes the tried text from the game's memory. */
-    void revertInGame() {
-        if (this.busy || this.triedText == null) return;
-        ChangeRecord.Change change = this.edits.record().change(new ChangeRecord.Resource(this.path, null), ChangeRecord.Level.GAME);
-        if (change == null) {
-            this.triedText = null;
-            this.text.markSaved(shown());
-            showState("");
-            changed();
-            return;
-        }
-        run(this.edits.revert(change), "Not reverted: ", saved -> this.triedText = null);
-    }
-
-    /** Runs a write, then shows what the game uses and what its reload reported. */
-    private void run(CompletableFuture<ResourceEdits.Saved> write, String failurePrefix, Consumer<ResourceEdits.Saved> done) {
         this.writes++;
         this.busy = true;
         changed();
         this.state.setText("Reloading in the game");
-        write.whenComplete((saved, failure) -> SwingUtilities.invokeLater(() -> {
-            this.busy = false;
-            if (this.disposed) return;
-            if (failure != null) {
-                showState("");
-                showNotice(failurePrefix + message(failure), ThemeColors::error);
-                changed();
-                return;
-            }
-            boolean keepEdits = !this.text.text().equals(shown());
-            done.accept(saved);
-            if (keepEdits) this.text.markSaved(shown());
-            else this.text.load(shown());
-            showState(saved.reloadFailure().isEmpty() ? saved.effect().description() : "");
-            showResult(saved.problems(), saved.reloadFailure());
-            changed();
-        }));
+        this.edits.save(this.path, this.opened, edited.getBytes(StandardCharsets.UTF_8)).whenComplete((saved, failure) ->
+                SwingUtilities.invokeLater(() -> {
+                    this.busy = false;
+                    if (this.disposed) return;
+                    if (failure != null) {
+                        showState("");
+                        showNotice("Not saved: " + message(failure), ThemeColors::error);
+                        changed();
+                        return;
+                    }
+                    boolean keepEdits = !this.text.text().equals(edited);
+                    showPack(saved.pack());
+                    this.packText = edited;
+                    this.managed = true;
+                    if (keepEdits) this.text.markSaved(edited);
+                    else this.text.load(edited);
+                    showState(saved.reloadFailure().isEmpty() ? saved.effect().description() : "");
+                    showResult(saved.problems(), saved.reloadFailure());
+                    changed();
+                }));
     }
 
     private void showResult(List<String> problems, String reloadFailure) {
@@ -320,16 +261,16 @@ final class ResourceTextEditor extends JPanel {
         }
     }
 
-    /** Drops the unsaved changes, back to the text the game uses. */
+    /** Drops the unsaved changes, back to the pack's text. */
     void discard() {
-        this.text.load(shown());
+        this.text.load(this.packText);
         showNotice("", ThemeColors::secondaryText);
         changed();
     }
 
-    /** Whether the text can be left: it has no changes the game does not use, or they were discarded after asking. */
+    /** Whether the text can be left: it has no unsaved changes, or they were discarded after asking. */
     boolean confirmLeave() {
-        if (this.text.text().equals(shown())) return true;
+        if (this.text.text().equals(this.packText)) return true;
         String name = this.path.substring(this.path.lastIndexOf('/') + 1);
         Object[] options = {"Discard", "Cancel"};
         int choice = JOptionPane.showOptionDialog(this, "The text of " + name + " has unsaved changes.",

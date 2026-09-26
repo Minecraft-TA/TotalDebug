@@ -26,9 +26,6 @@ public final class CompanionProtocol {
     public static final short PACK_STACK = 35;
     public static final short RELOAD = 36;
     public static final short RELOAD_RESULT = 37;
-    public static final short SET_OVERLAY = 38;
-    public static final short SET_CONFIG_VALUE = 39;
-    public static final short CONFIG_VALUE_RESULT = 40;
 
     private CompanionProtocol() {
     }
