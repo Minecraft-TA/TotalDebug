@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 class ResourceTextEditorTest {
     private static final String LANG = "assets/testmod/lang/en_us.json";
 
@@ -40,6 +42,30 @@ class ResourceTextEditorTest {
             // The Changes page reverts the resource while its tab is open.
             edits.revert(record.changes().getFirst()).get(5, TimeUnit.SECONDS);
             awaitOnSwing(() -> editor[0].textPanel().text().equals(inJar));
+        } finally {
+            SwingUtilities.invokeAndWait(editor[0]::dispose);
+        }
+    }
+
+    @Test
+    void aDeletedFileOfTheManagedPackStaysAsUnsavedText() throws Exception {
+        ChangeRecord record = ChangeRecord.inMemory();
+        ResourceEdits edits = new ResourceEdits(this.directory, record,
+                new ResourceOriginals(this.directory.resolve("total-debug/originals")), Runnable::run, () -> false);
+        edits.packStack(new PackStackPayload(34, 48, List.of(new PackStackPayload.Pack(ResourceEdits.PACK_ID, "TotalDebug", "")),
+                List.of()));
+        String added = "{\"a\":\"added\"}";
+        Path pack = edits.save(LANG, added.getBytes(StandardCharsets.UTF_8)).get(5, TimeUnit.SECONDS).pack();
+
+        // Opened from the Changes page: the file of the managed pack itself.
+        ResourceTextEditor[] editor = new ResourceTextEditor[1];
+        SwingUtilities.invokeAndWait(() -> editor[0] = new ResourceTextEditor(LANG, "en_us.json", pack,
+                new LoadedResource.Text(added, "text/json", "UTF-8", added.length()), edits));
+        try {
+            edits.revert(record.changes().getFirst()).get(5, TimeUnit.SECONDS);
+            awaitOnSwing(() -> editor[0].textPanel().modified());
+            SwingUtilities.invokeAndWait(() -> assertEquals(added, editor[0].textPanel().text(),
+                    "the text stays on screen, unsaved, instead of passing for the pack's copy"));
         } finally {
             SwingUtilities.invokeAndWait(editor[0]::dispose);
         }

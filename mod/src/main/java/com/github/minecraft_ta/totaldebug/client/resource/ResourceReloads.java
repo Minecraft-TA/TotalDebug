@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Reloads what Companion's edited resources need: the language, every client resource, or the singleplayer server's
@@ -23,6 +24,10 @@ import java.util.function.Predicate;
  * packs fixed at the top stay above it.
  */
 public final class ResourceReloads {
+    /** A resource reload that has not finished, and the managed pack it selected; client thread only. */
+    private static CompletableFuture<Void> pendingResources;
+    private static String pendingPack;
+
     private ResourceReloads() {
     }
 
@@ -30,25 +35,49 @@ public final class ResourceReloads {
     public static void reload(ReloadPayload request, Consumer<ReloadResultPayload> answer) {
         long started = System.nanoTime();
         ReloadProblems problems = ReloadProblems.open(request.watched());
-        CompletableFuture<Void> done;
-        try {
-            done = CompletableFuture.completedFuture(null);
-            if (request.kinds().contains(ReloadPayload.Kind.DATA)) done = done.thenCompose(ignored -> reloadData(request.managedPack()));
-            if (request.kinds().contains(ReloadPayload.Kind.RESOURCES) || request.kinds().contains(ReloadPayload.Kind.LANGUAGE)) {
-                boolean languageOnly = !request.kinds().contains(ReloadPayload.Kind.RESOURCES);
-                done = done.thenComposeAsync(ignored -> reloadResources(request.managedPack(), languageOnly, request.watched()),
-                        Minecraft.getInstance());
-            }
-        } catch (RuntimeException failure) {
-            done = CompletableFuture.failedFuture(failure);
+        // Data and resources reload independently, so one failing does not keep the other from the game.
+        List<CompletableFuture<Void>> reloads = new ArrayList<>();
+        if (request.kinds().contains(ReloadPayload.Kind.DATA)) reloads.add(attempt(() -> reloadData(request.managedPack())));
+        if (request.kinds().contains(ReloadPayload.Kind.RESOURCES) || request.kinds().contains(ReloadPayload.Kind.LANGUAGE)) {
+            boolean languageOnly = !request.kinds().contains(ReloadPayload.Kind.RESOURCES);
+            reloads.add(attempt(() -> reloadResources(request.managedPack(), languageOnly, request.watched())));
         }
-        done.whenComplete((ignored, failure) -> {
+        CompletableFuture.allOf(reloads.toArray(CompletableFuture[]::new)).whenComplete((ignored, failure) -> {
             List<String> found = problems.problems();
             problems.close();
             long millis = (System.nanoTime() - started) / 1_000_000;
-            answer.accept(new ReloadResultPayload(request.requestId(), millis, found,
-                    failure == null ? "" : message(failure)));
+            List<String> errors = new ArrayList<>();
+            for (CompletableFuture<Void> reload : reloads) {
+                if (reload.isCompletedExceptionally()) errors.add(message(reload.exceptionNow()));
+            }
+            answer.accept(new ReloadResultPayload(request.requestId(), millis, found, String.join("; ", errors)));
         });
+    }
+
+    private static CompletableFuture<Void> attempt(Supplier<CompletableFuture<Void>> reload) {
+        try {
+            return reload.get();
+        } catch (RuntimeException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+
+    /**
+     * Fails a resource reload the game rolled back. When a reload fails, Minecraft turns off every resource pack, reloads
+     * again and never completes the reload it was asked for; the managed pack it had selected is then gone. Client
+     * thread only, on ticks without a loading overlay.
+     */
+    public static void tick() {
+        CompletableFuture<Void> pending = pendingResources;
+        if (pending == null) return;
+        if (pending.isDone()) {
+            pendingResources = null;
+            return;
+        }
+        if (Minecraft.getInstance().getResourcePackRepository().getSelectedIds().contains(pendingPack)) return;
+        pendingResources = null;
+        pending.completeExceptionally(new IllegalStateException(
+                "The game could not load the resources and turned off every resource pack; its log names the cause"));
     }
 
     /** Enables the managed pack and reloads the language alone when that shows the edit, otherwise every resource. */
@@ -56,10 +85,11 @@ public final class ResourceReloads {
         Minecraft minecraft = Minecraft.getInstance();
         boolean enabled = !managedPack.isEmpty() && enableOnTop(minecraft.getResourcePackRepository(), managedPack);
         if (enabled) {
+            // As Options.updateResourcePacks saves them, which would also start a reload of its own.
             minecraft.options.resourcePacks.clear();
             minecraft.options.incompatibleResourcePacks.clear();
             for (Pack pack : minecraft.getResourcePackRepository().getSelectedPacks()) {
-                if (pack.isFixedPosition()) continue;
+                if (pack.isFixedPosition() || pack.isHidden()) continue;
                 minecraft.options.resourcePacks.add(pack.getId());
                 if (!pack.getCompatibility().isCompatible()) minecraft.options.incompatibleResourcePacks.add(pack.getId());
             }
@@ -69,12 +99,21 @@ public final class ResourceReloads {
             minecraft.getLanguageManager().onResourceManagerReload(minecraft.getResourceManager());
             return CompletableFuture.completedFuture(null);
         }
-        return minecraft.reloadResourcePacks();
+        CompletableFuture<Void> reload = new CompletableFuture<>();
+        minecraft.reloadResourcePacks().whenComplete((ignored, failure) -> {
+            if (failure == null) reload.complete(null);
+            else reload.completeExceptionally(failure);
+        });
+        if (minecraft.getResourcePackRepository().getSelectedIds().contains(managedPack)) {
+            pendingResources = reload;
+            pendingPack = managedPack;
+        }
+        return reload;
     }
 
     /**
-     * Whether the running resource manager already reads every watched language file from the managed pack or the
-     * in-memory pack; a pack or namespace added since the last reload is only seen after a full reload.
+     * Whether the running resource manager already reads every watched language file from the managed pack; a pack or
+     * namespace added since the last reload is only seen after a full reload.
      */
     private static boolean suppliedBy(String managedPack, List<String> watched) {
         for (String path : watched) {
@@ -112,7 +151,7 @@ public final class ResourceReloads {
     }
 
     /**
-     * Selects {@code id} above every pack the player orders, below packs fixed at the top such as the in-memory pack;
+     * Selects {@code id} above every pack the player orders, below packs fixed at the top such as a server's pack;
      * returns whether the selection changed.
      */
     private static boolean enableOnTop(PackRepository packs, String id) {
@@ -127,8 +166,8 @@ public final class ResourceReloads {
     }
 
     /**
-     * Moves {@code id} above every pack the player orders but below the packs fixed at the top, such as the in-memory
-     * pack. The repository keeps the order it is given, even for a fixed pack, so the order is made here.
+     * Moves {@code id} above every pack the player orders but below the packs fixed at the top, such as a server's pack.
+     * The repository keeps the order it is given, even for a fixed pack, so the order is made here.
      */
     static void placeOnTop(List<String> selected, String id, Predicate<String> fixedAtTop) {
         selected.remove(id);
@@ -137,7 +176,7 @@ public final class ResourceReloads {
         selected.add(index, id);
     }
 
-    /** Whether a pack of {@code packs} keeps its place at the top, such as the in-memory pack; vanilla is fixed at the bottom. */
+    /** Whether a pack of {@code packs} keeps its place at the top, such as a server's pack; vanilla is fixed at the bottom. */
     private static Predicate<String> fixedAtTop(PackRepository packs) {
         return id -> {
             Pack pack = packs.getPack(id);

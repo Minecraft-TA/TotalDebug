@@ -66,6 +66,31 @@ class ResourceEditsTest {
 
         assertEquals("version:3955\nresourcePacks:[\"vanilla\",\"file/glow\",\"file/TotalDebug\"]\nlang:en_us\n",
                 Files.readString(options));
+
+        // A player who moved it down finds it on top again, as a connected game puts it.
+        Files.writeString(options, "resourcePacks:[\"vanilla\",\"file/TotalDebug\",\"file/glow\"]\n");
+        edits.save(LANG, bytes("{\"a\":\"b\"}")).get(5, TimeUnit.SECONDS);
+        assertEquals("resourcePacks:[\"vanilla\",\"file/glow\",\"file/TotalDebug\"]\n", Files.readString(options));
+    }
+
+    @Test
+    void aRevertLeavesAFileChangedOutsideCompanionAlone() throws Exception {
+        ChangeRecord record = ChangeRecord.inMemory();
+        ResourceEdits edits = edits(record);
+        edits.packStack(STACK);
+        Path file = this.directory.resolve("resourcepacks/TotalDebug").resolve(LANG);
+        edits.save(LANG, bytes("{\"a\":\"saved\"}")).get(5, TimeUnit.SECONDS);
+        Files.writeString(file, "{\"a\":\"by hand\"}");
+
+        Throwable failure = edits.revert(record.changes().getFirst()).handle((ignored, thrown) -> thrown).join();
+        assertTrue(failure.getMessage().contains("changed outside Companion"), failure.getMessage());
+        assertEquals("{\"a\":\"by hand\"}", Files.readString(file));
+        assertEquals(1, record.size());
+
+        // Once the file holds its original again, here none, the revert only ends the entry.
+        Files.delete(file);
+        edits.revert(record.changes().getFirst()).get(5, TimeUnit.SECONDS);
+        assertEquals(0, record.size());
     }
 
     @Test

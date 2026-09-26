@@ -187,6 +187,7 @@ public final class TotalDebugClient {
             return;
         }
         this.packStacks.tick();
+        ResourceReloads.tick();
         PackCatalogCapture capture = this.catalogCapture.get();
         if (capture != null) {
             if (!capture.step() || !this.catalogCapture.compareAndSet(capture, null)) {

@@ -156,10 +156,12 @@ final class ResourceTextEditor extends JPanel {
                 return;
             }
             showPack(found.pack());
-            // Without a managed copy, such as after a revert, the pack supplies the opened file's text again.
+            // Without a managed copy, such as after a revert, the pack supplies the opened file's text again, unless the
+            // opened file was the managed copy: then nothing is left, and the shown text is unsaved.
             this.managed = found.managed() != null;
-            this.packText = this.managed ? found.managed() : this.openedText;
-            if (!this.text.modified()) this.text.load(this.packText);
+            this.packText = this.managed ? found.managed() : this.opened != null ? "" : this.openedText;
+            // A deleted file keeps its text on screen, as unsaved text a Save would write again.
+            if (!this.text.modified() && (this.managed || this.opened == null)) this.text.load(this.packText);
             else this.text.markSaved(this.packText);
             showState("");
             if (found.overriddenBy() != null) {
@@ -202,7 +204,8 @@ final class ResourceTextEditor extends JPanel {
 
     /** Names where the text comes from, followed by {@code detail} when it is not empty. */
     private void showState(String detail) {
-        String source = this.managed ? "Edited in " + this.packName : "From " + this.origin;
+        String source = this.managed ? "Edited in " + this.packName
+                : this.opened != null ? "Not in " + this.packName + " any more" : "From " + this.origin;
         this.state.setText(detail.isEmpty() ? source : source + ", " + detail);
     }
 

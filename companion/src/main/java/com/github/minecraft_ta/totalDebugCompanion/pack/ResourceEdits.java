@@ -11,7 +11,6 @@ import com.github.minecraft_ta.totaldebug.protocol.scnet.ReloadMessage;
 import com.github.minecraft_ta.totaldebug.storage.AtomicFiles;
 import com.github.tth05.scnet.message.AbstractMessage;
 import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -215,17 +214,26 @@ public final class ResourceEdits {
         }).thenCompose(pack -> apply(path, pack));
     }
 
-    /** Puts back what the managed pack held before Companion first changed {@code change}, and makes the game use it. */
+    /**
+     * Puts back what the managed pack held before Companion first changed {@code change}, and makes the game use it. A
+     * file changed outside Companion since is left alone, unless it holds the original again.
+     */
     public CompletableFuture<Saved> revert(ChangeRecord.Change change) {
         if (!(change.target() instanceof ChangeRecord.Resource target)) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Not a resource in the managed pack"));
         }
         return write(() -> {
             try {
-                byte[] original = this.originals.read(change.original());
                 Path file = target.location().resolve(target.path());
-                if (original == null) Files.deleteIfExists(file);
-                else AtomicFiles.replace(file, staged -> Files.write(staged, original));
+                String held = ResourceOriginals.hash(Files.isRegularFile(file) ? Files.readAllBytes(file) : null);
+                if (!held.equals(change.current()) && !held.equals(change.original())) {
+                    throw new IOException(target.path() + " was changed outside Companion since, and reverting would replace that");
+                }
+                if (!held.equals(change.original())) {
+                    byte[] original = this.originals.read(change.original());
+                    if (original == null) Files.deleteIfExists(file);
+                    else AtomicFiles.replace(file, staged -> Files.write(staged, original));
+                }
                 this.record.changed(target, change.current(), change.original());
                 return target.location();
             } catch (IOException exception) {
@@ -243,10 +251,7 @@ public final class ResourceEdits {
         }
     }
 
-    /**
-     * Whether the managed pack still holds what Companion wrote for {@code change}; a change whose original is back
-     * leaves the record. Blocking.
-     */
+    /** Whether the managed pack still holds what Companion wrote for {@code change}. Blocking; it changes nothing. */
     public boolean holds(ChangeRecord.Change change) {
         if (!(change.target() instanceof ChangeRecord.Resource target)) return true;
         Path file = target.location().resolve(target.path());
@@ -256,7 +261,6 @@ public final class ResourceEdits {
         } catch (IOException unreadable) {
             return true;
         }
-        this.record.observed(target, hash, String::equals);
         return hash.equals(change.current());
     }
 
@@ -353,8 +357,8 @@ public final class ResourceEdits {
 
     /**
      * Enables the managed resource pack at the top of {@code options.txt} while no game runs, so the next start uses
-     * it. A game directory without {@code options.txt} has not started yet; the game enables the pack on the first
-     * reload Companion asks for. Blocking.
+     * it above the player's packs, as a connected game does. A game directory without {@code options.txt} has not
+     * started yet; the game enables the pack on the first reload Companion asks for. Blocking.
      */
     private void enableOffline() throws IOException {
         Path options = this.workspace.resolve("options.txt");
@@ -364,8 +368,10 @@ public final class ResourceEdits {
             String line = lines.get(index);
             if (!line.startsWith("resourcePacks:")) continue;
             JsonArray packs = JsonParser.parseString(line.substring("resourcePacks:".length())).getAsJsonArray();
-            for (JsonElement pack : packs) {
-                if (pack.getAsString().equals(PACK_ID)) return;
+            // The last listed pack is the top one.
+            if (!packs.isEmpty() && packs.get(packs.size() - 1).getAsString().equals(PACK_ID)) return;
+            for (int pack = packs.size() - 1; pack >= 0; pack--) {
+                if (packs.get(pack).getAsString().equals(PACK_ID)) packs.remove(pack);
             }
             packs.add(PACK_ID);
             lines.set(index, "resourcePacks:" + packs);
