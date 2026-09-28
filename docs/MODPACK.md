@@ -108,6 +108,8 @@ Editing a configuration file as text records one entry per setting it changed.
 
 ## Order
 
+The remaining categories and their order are in [ROADMAP.md](ROADMAP.md#b-modpack-content).
+
 | Step | Rows |
 |---|---|
 | Configuration editing | Modpack root, Mods, Configuration |
