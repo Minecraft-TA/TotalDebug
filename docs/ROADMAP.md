@@ -106,6 +106,16 @@ Creation is built anew on the current baseline. The September prototype is outda
 
 Later, as in VISION.md: the living encyclopedia, connected setups and simulation, agents that build, the embedded assistant.
 
+## Possibilities
+
+Not planned yet; each names the item it would join. They build on the server's link check (#84, see [MOD_SIDES.md](MOD_SIDES.md#server-scripts)), which answers whether a script links on a server without running it or changing anything.
+
+| Possibility | Content | Would join |
+|---|---|---|
+| **Check without running** | A "check against the server" action, and checking every saved script of a project after a modpack update, listing what no longer links. | B6, as part of what an update changes |
+| **Link check when installing creations** | Code installed into the world runs later, when a player triggers it. Its references are checked when it is installed, so it cannot fail on first use hours later. | E1, as part of the design |
+| **Marks in the editor** | The check names each member that does not link; Companion maps those to their places in the source and marks them in the editor rather than only in the run's result. | C2 or D, with the editor's diagnostics |
+
 ## Side lane: problems to fix
 
 These touch little shared code and pair with any critical-path item.
