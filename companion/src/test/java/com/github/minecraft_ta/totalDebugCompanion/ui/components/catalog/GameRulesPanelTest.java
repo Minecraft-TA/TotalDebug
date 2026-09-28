@@ -65,4 +65,22 @@ class GameRulesPanelTest {
             assertEquals(0, panel.rowCount());
         });
     }
+
+    @Test
+    void aRefreshWhileAValueIsTypedWaitsForTheEdit() throws Exception {
+        GameRulesPanel[] panel = new GameRulesPanel[1];
+        SwingUtilities.invokeAndWait(() -> {
+            panel[0] = new GameRulesPanel();
+            panel[0].setSetter((name, value) -> new CompletableFuture<>());
+            panel[0].setRules("Test", new TreeMap<>(Map.of("keepInventory", "true", "randomTickSpeed", "3")));
+            assertTrue(panel[0].table().editCellAt(1, 1));
+            ((JTextField) panel[0].table().getEditorComponent()).setText("12");
+            panel[0].setRules("Test", new TreeMap<>(Map.of("keepInventory", "false", "randomTickSpeed", "3")));
+            assertTrue(panel[0].table().isEditing(), "the value being typed stays");
+            assertEquals("12", ((JTextField) panel[0].table().getEditorComponent()).getText());
+            panel[0].table().getCellEditor().cancelCellEditing();
+        });
+        SwingUtilities.invokeAndWait(() -> assertEquals(List.of("keepInventory=false", "randomTickSpeed=3"), panel[0].shownValues(),
+                "the rules named meanwhile show once the edit ends"));
+    }
 }

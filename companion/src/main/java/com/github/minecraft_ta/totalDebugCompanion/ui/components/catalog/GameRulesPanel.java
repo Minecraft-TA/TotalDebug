@@ -89,6 +89,8 @@ final class GameRulesPanel extends JPanel {
     private int worldShown;
     /** Why the world's rules cannot be shown, in place of them, or empty. */
     private String unavailable = "";
+    /** The world's rules as named while a value was being typed, shown once the edit ends. */
+    private Map<String, String> deferred;
 
     GameRulesPanel() {
         super(new BorderLayout());
@@ -172,8 +174,8 @@ final class GameRulesPanel extends JPanel {
 
     /** Starts afresh for another world, whatever was being set in the last one. */
     private void showWorld(Object world) {
-        if (this.table.isEditing()) this.table.getCellEditor().cancelCellEditing();
         if (Objects.equals(world, this.world)) return;
+        if (this.table.isEditing()) this.table.getCellEditor().cancelCellEditing();
         this.world = world;
         this.worldShown++;
         this.setting.clear();
@@ -199,6 +201,12 @@ final class GameRulesPanel extends JPanel {
      * set to. Another world's rules start afresh, whatever was being set in the last one.
      */
     void setRules(Object world, Map<String, String> rules) {
+        // A refresh of the same world waits for the value being typed, which it would drop.
+        if (Objects.equals(world, this.world) && this.table.isEditing()) {
+            this.deferred = rules;
+            return;
+        }
+        this.deferred = null;
         showWorld(world);
         this.unavailable = "";
         Set<String> selected = new HashSet<>();
@@ -339,6 +347,7 @@ final class GameRulesPanel extends JPanel {
                 return false;
             }
             fireEditingStopped();
+            showDeferred();
             set(editing, value);
             return true;
         }
@@ -347,7 +356,16 @@ final class GameRulesPanel extends JPanel {
         public void cancelCellEditing() {
             GameRulesPanel.this.body.showNotice("");
             super.cancelCellEditing();
+            showDeferred();
         }
+    }
+
+    /** Shows the rules named while a value was being typed. */
+    private void showDeferred() {
+        Map<String, String> rules = this.deferred;
+        if (rules != null) SwingUtilities.invokeLater(() -> {
+            if (this.deferred == rules && !this.table.isEditing()) setRules(this.world, rules);
+        });
     }
 
     /** Starts editing or sets the value of the rule at {@code row} as typed, for tests. */

@@ -15,6 +15,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -65,10 +66,10 @@ public final class GameRuleEdits {
     public boolean holds(ChangeRecord.Change change) {
         if (!(change.target() instanceof ChangeRecord.GameRule target)) return true;
         try {
-            String current = current(target);
-            if (current == null) return true;
-            if (!Worlds.isOpen(target.world())) this.record.observed(target, current, String::equals);
-            return change.current().equals(current);
+            Value current = current(target);
+            if (current.value() == null) return true;
+            if (!current.live()) this.record.observed(target, current.value(), String::equals);
+            return change.current().equals(current.value());
         } catch (IOException unreadable) {
             return true;
         }
@@ -83,7 +84,7 @@ public final class GameRuleEdits {
         CompletableFuture<Read> before = write(() -> {
             try {
                 boolean live = live(target.world());
-                String previous = current(target);
+                String previous = current(target).value();
                 if (previous == null) throw new IOException("The world " + target.world().getFileName() + " has no game rule " + target.name());
                 String problem = problem(previous, value);
                 if (problem != null) throw new IOException(problem);
@@ -112,7 +113,12 @@ public final class GameRuleEdits {
                 this.record.changed(target, read.previous(), read.written());
                 return new Applied(ConfigChanges.Effect.NOW);
             });
-            return recorded.copy().orTimeout(ResourceEdits.RELOAD_MINUTES, TimeUnit.MINUTES);
+            return recorded.copy().orTimeout(ResourceEdits.RELOAD_MINUTES, TimeUnit.MINUTES).exceptionallyCompose(failure -> {
+                Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+                if (!(cause instanceof TimeoutException)) return CompletableFuture.failedFuture(failure);
+                return CompletableFuture.failedFuture(new IOException("The game has not answered for " + ResourceEdits.RELOAD_MINUTES
+                        + " minutes; should it set the rule later, the change is still recorded"));
+            });
         });
     }
 
@@ -128,17 +134,21 @@ public final class GameRuleEdits {
                 + " is open in a game that is not connected to Companion; connect it, or close the world, to change its game rules");
     }
 
-    /** The rule's value: as the connected game names it while it has the world open, or as level.dat saved it; null for none. */
-    String current(ChangeRecord.GameRule target) throws IOException {
+    /** A rule's value, null for none, and whether the game named it rather than level.dat. */
+    record Value(String value, boolean live) {
+    }
+
+    /** The rule's value: as the connected game names it while it has the world open, or as level.dat saved it. */
+    Value current(ChangeRecord.GameRule target) throws IOException {
         GameRulesPayload rules = this.edits.gameRules();
         // The connected game's rules count only for the world it names, not another one open in another game. While a game
         // has the world open, its level.dat lags behind it, so without the game's rules the value is unknown.
         if (Worlds.isOpen(target.world())) {
-            if (rules != null && rules.of(target.world().getFileName().toString())) return rules.rules().get(target.name());
+            if (rules != null && rules.of(target.world().getFileName().toString())) return new Value(rules.rules().get(target.name()), true);
             throw new IOException("The world " + target.world().getFileName() + " is open in a game that is not connected to Companion");
         }
         NbtData.CompoundTag gameRules = gameRules(LevelDat.read(LevelDat.file(target.world())).tag());
-        return gameRules != null && gameRules.entries().get(target.name()) instanceof NbtData.StringTag text ? text.value() : null;
+        return new Value(gameRules != null && gameRules.entries().get(target.name()) instanceof NbtData.StringTag text ? text.value() : null, false);
     }
 
     /** Why {@code value} does not fit a rule whose value is {@code previous}, as the game's command would refuse it, or null. */
