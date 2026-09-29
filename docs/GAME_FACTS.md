@@ -88,14 +88,15 @@ A reload is a transaction of its owner, the game client or a world's server, wit
 - **Outcome.** The reload's own completion, which Minecraft reports when its loading overlay finishes (`Minecraft.reloadResourcePacks`):
   - **Settled:** the mod publishes the held facts whose revision changed, then `SETTLED` with the keys that changed.
   - **Failed:** a listener failed, possibly one after ours. The held facts are dropped and the mod sends `FAILED` with the reason. Minecraft then turns off the packs it may turn off and starts a recovery reload, a new transaction; a recovery that fails too sends the game to the title screen, which ends with a disconnect or `PLAYING`.
-  - Reloads the mod starts, a pack change or Companion's `RELOAD`, hold that future already. A reload started elsewhere is read from the `ReloadInstance` the loading overlay shows, which needs the mod's first access transformer (`LoadingOverlay.reload`). Without one, the outcome is known only when the overlay is gone, a second later; see [Decisions open](#decisions-open).
+  - Reloads the mod starts, a pack change or Companion's `RELOAD`, hold that future already, so their outcome is exact.
+  - A reload started elsewhere, by the pack screen, F3+T or a language change, gives the mod no future. It settles when the loading overlay is gone, about a second after Minecraft finished it; it failed when a recovery reload starts before that. Reading its exact end would need an access transformer on `LoadingOverlay`, which is not worth a second.
 - **Queued.** A reload asked for while one runs waits until the overlay is gone, then runs as one (`Minecraft.pendingReload`). It is its own transaction and starts after the first has its outcome.
 - **Quick reloads** of a language file or a texture put in place are transactions of the mod's own, with their outcome known at once; they recompute only what they touch: Names and tints for a language file, nothing for a texture, whose pixels Companion reads from the file it wrote.
 
 ### The world's server
 
 - **Start.** A listener added through `AddReloadListenerEvent`, whose `reload` the server calls as the data reload starts.
-- **Outcome.** The server installs the new data only after every listener finished: it switches to the new resources, sets the selected packs and the world's data configuration, binds the tags, then calls `PlayerList.reloadResources` (`MinecraftServer.reloadResources`). A listener is therefore too early. `OnDatapackSyncEvent`, fired in `PlayerList.reloadResources`, is after the install and settles the transaction; the facts are computed there. A failed reload installs nothing and fires nothing. The server's own reloads, a datapack change or Companion's data reload, hold the future `reloadResources` returns; one typed as `/reload` or `/datapack` needs a mixin on `MinecraftServer.reloadResources` to see its failure (see [Decisions open](#decisions-open)).
+- **Outcome.** The server installs the new data only after every listener finished: it switches to the new resources, sets the selected packs and the world's data configuration, binds the tags, then calls `PlayerList.reloadResources` (`MinecraftServer.reloadResources`). A listener is therefore too early. `OnDatapackSyncEvent`, fired in `PlayerList.reloadResources`, is after the install and settles the transaction; the facts are computed there. A failed reload installs nothing and fires nothing. The server's own reloads, a datapack change or Companion's data reload, hold the future `reloadResources` returns, so their outcome, failure included, is exact. A reload typed as `/reload` or `/datapack` opens no transaction: its facts are all computed at that one event and sent together, and when it fails nothing changed, so there is nothing to tell. The status bar shows only the server's own reloads.
 
 ### Companion
 
@@ -221,7 +222,6 @@ Page-load counts catch work done twice, not state left stale. Each layer adds th
 | A reload's facts held until its outcome, or shown as each arrives | Held, with the rules above |
 | Packs read where they are, from roots the game names, or one archive per pack built by the game | Read where they are: nothing is copied, a save shows at once, and the Files tab and icons read packs one way |
 | Files watched by Companion, or reported by the game | Watched, with the rules above |
-| The exact outcome of reloads started elsewhere: the mod's first access transformer (client) and first mixin (server), or the overlay's end and the outcome guard | Access transformer and mixin: both are small and read Minecraft's own result; the alternative settles a second later and misses a failed `/reload` |
 | Where it goes in the roadmap | Between A3 and A4, which registers facts |
 
 ## Not in this
