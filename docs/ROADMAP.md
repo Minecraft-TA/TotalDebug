@@ -116,6 +116,12 @@ Not planned yet; each names the item it would join. They build on the server's l
 | **Link check when installing creations** | Code installed into the world runs later, when a player triggers it. Its references are checked when it is installed, so it cannot fail on first use hours later. | E1, as part of the design |
 | **Marks in the editor** | The check names each member that does not link; Companion maps those to their places in the source and marks them in the editor rather than only in the run's result. | C2 or D, with the editor's diagnostics |
 
+The change pipeline (A3, see [CHANGE_PIPELINE.md](CHANGE_PIPELINE.md)) passes every change through one place, which opens:
+
+| Possibility | Content | Would join |
+|---|---|---|
+| **Saved versions** | Every saved value kept, so a change goes back to any earlier save, not only to the original: variants tried in the game, and a series of changes an agent made, reviewed and taken back step by step. [Details](CHANGE_PIPELINE.md#later-saved-versions). | F or the agents of the vision, when changes are made in series |
+
 ## Side lane: problems to fix
 
 These touch little shared code and pair with any critical-path item.
