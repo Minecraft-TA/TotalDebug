@@ -61,7 +61,7 @@ Whoever owns a fact publishes it only when its revision differs from the one it 
 | Logs | `logs`, `crash-reports` | The files, their size and time | A file is added or grows | Hash of the list |
 | Change record | Companion | Recorded changes | The pipeline records or drops a change that differs | A counter of real changes |
 
-A world's facts are scoped by the world's identity and the visit: `PLAYING` numbers each join, and the game client stamps the visit on every message it relays from the server. A message of an earlier visit, such as one sent before the player left and rejoined the same world, is dropped.
+A world's facts are scoped by the world's identity and the visit: `PLAYING` numbers each join. A visit has its own connection to the server, so the game client stamps each message it relays with the visit of the connection it arrived on, not the visit current when it is forwarded, and drops messages of a connection whose visit ended. A message of an earlier visit, such as one sent before the player left and rejoined the same world, therefore never counts for the new one.
 
 Later categories add facts rather than signals: recipes and tags (B1) belong to the world's server and change with a data reload; game options (B2) are the rest of `options.txt`; biomes and other registries of a world (B4) change with the visit. Live values (C2) change continuously and are streams, not facts; they share how pages subscribe and wait while hidden, but not revisions or reload steps.
 
@@ -88,15 +88,16 @@ A reload is a transaction of its owner, the game client or a world's server, wit
 - **Outcome.** The reload's own completion, which Minecraft reports when its loading overlay finishes (`Minecraft.reloadResourcePacks`):
   - **Settled:** the mod publishes the held facts whose revision changed, then `SETTLED` with the keys that changed.
   - **Failed:** a listener failed, possibly one after ours. The held facts are dropped and the mod sends `FAILED` with the reason. Minecraft then turns off the packs it may turn off and starts a recovery reload, a new transaction; a recovery that fails too sends the game to the title screen, which ends with a disconnect or `PLAYING`.
-  - Reloads the mod starts, a pack change or Companion's `RELOAD`, hold that future already, so their outcome is exact.
-  - A reload started elsewhere, by the pack screen, F3+T or a language change, gives the mod no future. It settles when the loading overlay is gone, about a second after Minecraft finished it; it failed when a recovery reload starts before that. Reading its exact end would need an access transformer on `LoadingOverlay`, which is not worth a second.
+  - The future `reloadResourcePacks` returns completes only on success; on a failure Minecraft starts the recovery reload and never completes it. The mod already fails its own pending reloads then: the recovery's listener finds only the required packs selected (`ResourceReloads.reloaded`). A reload therefore fails when a recovery reload starts before it settled.
+  - A reload the mod starts, a pack change or Companion's `RELOAD`, settles when that future completes.
+  - A reload started elsewhere, by the pack screen, F3+T or a language change, gives the mod no future. It settles when the loading overlay is gone, about a second after Minecraft finished it. Reading its exact end would need an access transformer on `LoadingOverlay`, which is not worth a second.
 - **Queued.** A reload asked for while one runs waits until the overlay is gone, then runs as one (`Minecraft.pendingReload`). It is its own transaction and starts after the first has its outcome.
 - **Quick reloads** of a language file or a texture put in place are transactions of the mod's own, with their outcome known at once; they recompute only what they touch: Names and tints for a language file, nothing for a texture, whose pixels Companion reads from the file it wrote.
 
 ### The world's server
 
 - **Start.** A listener added through `AddReloadListenerEvent`, whose `reload` the server calls as the data reload starts.
-- **Outcome.** The server installs the new data only after every listener finished: it switches to the new resources, sets the selected packs and the world's data configuration, binds the tags, then calls `PlayerList.reloadResources` (`MinecraftServer.reloadResources`). A listener is therefore too early. `OnDatapackSyncEvent`, fired in `PlayerList.reloadResources`, is after the install and settles the transaction; the facts are computed there. A failed reload installs nothing and fires nothing. The server's own reloads, a datapack change or Companion's data reload, hold the future `reloadResources` returns, so their outcome, failure included, is exact. A reload typed as `/reload` or `/datapack` opens no transaction: its facts are all computed at that one event and sent together, and when it fails nothing changed, so there is nothing to tell. The status bar shows only the server's own reloads.
+- **Outcome.** The server installs the new data only after every listener finished: it switches to the new resources, sets the selected packs and the world's data configuration, binds the tags, then calls `PlayerList.reloadResources` (`MinecraftServer.reloadResources`). A listener is therefore too early. `OnDatapackSyncEvent`, fired in `PlayerList.reloadResources`, is after the install and settles the transaction; the facts are computed there. A failed reload installs nothing and fires nothing. The server's own reloads, a datapack change or Companion's data reload, hold the future `reloadResources` returns, so their outcome, failure included, is exact. A reload typed as `/reload` or `/datapack` opens no transaction: its facts are all computed at the `OnDatapackSyncEvent` that names no player, which a join, naming the player, does not, and sent together, and when it fails nothing changed, so there is nothing to tell. The status bar shows only the server's own reloads.
 
 ### Companion
 
@@ -105,7 +106,7 @@ A reload is a transaction of its owner, the game client or a world's server, wit
 - **The status bar** shows "Reloading resources" or "Reloading data" beside Game while one is open.
 - **A change a reload applies is answered after the outcome**: the resource packs after the client's, a world's datapacks after its server's. The Apply bar, the pack list and the Files tab change in one step; a failed reload fails the change with its reason, as today.
 - **Disconnect** ends open transactions as interrupted and drops what they held; the game's facts become unknown, and pages fall back to the files as they do today.
-- **A guard:** a transaction open for more than a minute is released and logged, so a defect in the mod cannot freeze a page.
+- **A guard:** a transaction open for more than a minute ends as interrupted and is logged. What it held is dropped, not taken as settled, and Companion asks the owner for a new snapshot.
 
 ### Snapshots
 
@@ -123,12 +124,13 @@ Companion reads packs where they are, with one reader for the Files tab and the 
   - a folder;
   - a zip or jar, with a folder inside it where the pack starts;
   - the launcher's assets: the asset index and its objects folder, through which vanilla's language files and sounds and the built-in packs are found. Programmer Art and High Contrast are zips inside the assets; in a development run they are a folder beside the index (`ClientPackSource.findExplodedAssetPacks`). To be confirmed on a launcher install before layer 4.
-  - exported: a pack with no files, such as one a mod builds in memory, whose files the game writes as an Exported pack.
+  - exported: a pack the reader cannot reproduce from roots, whose files the game writes as an Exported pack. The game reads roots only from the pack classes it knows to be plain files (folder, zip or jar packs, their overlays, the vanilla pack); every other class is exported, such as a pack a mod builds in memory or one that transforms or generates files it also keeps on disk.
   
   Each pack also carries its `filter`, which hides files of the packs below it. The roots come from the pack's own `PackResources` in the game, so which overlays apply is the game's decision, not a copy of it.
 - **One reader.** The Files tab and the renderer resolve a path the same way: the highest root that has it wins, filters of higher packs hide lower copies, atlases combine across packs, and a `.mcmeta` counts only from the pack that supplies its image or one above it. `ResourcePackStack` already does all but filters.
 - **Tested against the game.** Fixture packs with overlays, filters, `.mcmeta` above and below its image, and atlases in several packs; the game's resource manager resolves them in a development run and writes what it found, and Companion's reader must find the same. Run again for every Minecraft version.
-- **File times are hints.** Listings and parsed models are cached by path, size and modification time; a changed time or size makes the reader look again. A time within two seconds of when it was read is not trusted, since a write in the same second leaves it unchanged. No content hash is taken to decide whether to look; one is taken of what a page shows to decide whether to tell it.
+- **File times are hints.** Listings, parsed models, textures and drawn icons are cached by path, size and modification time; a changed time or size makes the reader look again. A time within two seconds of when it was read is not trusted, since a write in the same second leaves it unchanged. No content hash is taken to decide whether to look; one is taken of what a page shows to decide whether to tell it.
+- **Known writes invalidate.** A file Companion saves or reverts, and a pack file the watcher reports, drops every cached listing, model, texture and icon drawn from that path, whatever its size and time. A drawing begun before the drop is discarded when it finishes.
 - **One renderer per stack.** A new Resource packs revision builds a new renderer once every root it names can be read, including its Exported packs; the renderer before stays until then and is replaced in one step. A stack replaced before its renderer is ready is dropped. When a root cannot be read, the renderer before stays and the icon views say which pack is missing.
 - **Disk, not memory.** Companion shows the files as they are, which the game only takes up with its next reload, as the Files tab does today. A texture saved the quick way is therefore drawn at once.
 - **Without a game**, the stack comes from `options.txt` as the Files tab builds it today, and the assets from the roots the game named last, kept in the project's state.
@@ -165,7 +167,7 @@ Facts kept in files the game does not announce are watched by Companion: `option
 
 - watches the folders, so a file replaced by a rename, as the game and Companion write, is seen;
 - waits 300 ms after the last event of a file, as `ExternalEdits` does, then parses it and compares the revision of what the views show;
-- turns a deleted file into an absent fact, and a file that does not parse into a failed fact with the reason, keeping the last value shown; the next event parses it again;
+- turns a deleted file into an absent fact, and a file that does not parse into a failed fact with the reason, keeping the last value shown; it parses the file again after 1, 5 and 30 seconds when no event comes, and at every event after;
 - reads every watched file again when the system reports lost events.
 
 It works with the game closed, and catches the game, Companion and other editors alike. What only the game can tell, that it loaded a file's values, is Configuration in the game, which `ConfigChanges` uses instead of inferring it.
