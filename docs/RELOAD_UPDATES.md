@@ -1,6 +1,6 @@
 # Reload updates
 
-What Companion does after the game reloads, and how it comes to do only what the reload changed. Proposed on 2026-09-29, cut down on 2026-09-30 to the concrete fixes. Built as a stack: step 1 is [#105](https://github.com/Minecraft-TA/TotalDebug/pull/105), with its tabs kept current in one place in [#106](https://github.com/Minecraft-TA/TotalDebug/pull/106); step 2 is [#107](https://github.com/Minecraft-TA/TotalDebug/pull/107), step 5 [#108](https://github.com/Minecraft-TA/TotalDebug/pull/108); step 3 is deferred and step 4 stopped with a decision open.
+What Companion does after the game reloads, and how it comes to do only what the reload changed. Proposed on 2026-09-29, cut down on 2026-09-30 to the concrete fixes. Built as a stack, merged on 2026-09-30: step 1 is [#105](https://github.com/Minecraft-TA/TotalDebug/pull/105), with its tabs kept current in one place in [#106](https://github.com/Minecraft-TA/TotalDebug/pull/106); step 2 is [#107](https://github.com/Minecraft-TA/TotalDebug/pull/107), step 5 [#108](https://github.com/Minecraft-TA/TotalDebug/pull/108); step 3 is deferred and step 4 stopped with a decision open.
 
 ## Why
 
