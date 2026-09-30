@@ -1,6 +1,6 @@
 # Reload updates
 
-What Companion does after the game reloads, and how it comes to do only what the reload changed. Proposed on 2026-09-29, cut down on 2026-09-30 to the concrete fixes. Built as a stack: step 1 is [#105](https://github.com/Minecraft-TA/TotalDebug/pull/105), with its tabs kept current in one place in [#106](https://github.com/Minecraft-TA/TotalDebug/pull/106); steps 2 to 5 follow it.
+What Companion does after the game reloads, and how it comes to do only what the reload changed. Proposed on 2026-09-29, cut down on 2026-09-30 to the concrete fixes. Built as a stack: step 1 is [#105](https://github.com/Minecraft-TA/TotalDebug/pull/105), with its tabs kept current in one place in [#106](https://github.com/Minecraft-TA/TotalDebug/pull/106); step 2 is [#107](https://github.com/Minecraft-TA/TotalDebug/pull/107), step 5 [#108](https://github.com/Minecraft-TA/TotalDebug/pull/108); step 3 is deferred and step 4 stopped with a decision open.
 
 ## Why
 
@@ -55,13 +55,18 @@ The game still sends a new catalog and archive after every reload, so their page
 
 After step 2 the catalog is read and indexed again only when a reload changed its names or tints: a language change or a pack with language files. What remains is the capture itself, about 150 ms on the test instance, in 5 ms slices after the loading overlay. Splitting the catalog into what a game run fixes and names and tints, and capturing the latter inside the reload, is taken up when a large pack shows the capture or the index slow; the log lines of step 2 tell.
 
-### 4. The icon archive
+### 4. The icon archive: stopped, a decision open
 
-- **Named by what it holds.** The key covers the game's and NeoForge's versions, each enabled pack in order with the size and time of every file of its folder or file, and the fluids' looks. An archive whose key is kept is used again, also by a later run; the four most recently used are kept, so a pack enabled and disabled again uses the archive before.
-- **File times say where to look again.** A pack whose files cannot be found, such as one a mod builds in memory or a server's, or a file written in the last two seconds, gives no key, and the archive is captured again, as every time before.
-- **A texture saved the quick way** changes its file's time, so the next capture writes the new pixels.
-- The key is taken on the snapshot thread, which walks the packs' folders, not the game's.
-- **Later, a decision of its own:** whether Companion reads the packs where they are, with one reader for the Files tab and the icons, instead of the archive. It would need the game to name each pack's roots, including the overlays it selected, the launcher's assets and the pack filters, and a test against the game's own resolution. Taken only if the archive is still slow after this step.
+Built on `claude/icon-archive` and stopped after four review rounds on 2026-09-30, without a PR. It named an archive by a key of the files on disk: the game's and NeoForge's versions, each enabled pack with the size and time of its files, and the fluids' looks, so the same key used the archive again, also in a later run.
+
+Each round found real cases where the files on disk do not describe what the game has loaded: namespaces, overlays and filters are fixed when a pack is opened, a development mod merges several folders, links inside packs, archives written between reloads, and the fixes' own bookkeeping. A key of the disk predicts the game's state instead of reading it, which is what each round kept running into.
+
+The ways on, one to choose:
+
+- **Rebuild after each reload, tell only a different archive.** The archive is written as today, on its own thread, and compared by the hash of its content with the one Companion has; an equal one is dropped and not told, so icons are not drawn again. A quick texture save asks for a rebuild. The game's own resources are the reference, and nothing is kept across runs. Recommended: small, and it removes the visible part, the icons drawn again.
+- **Finish the key.** Take the key from the resource manager's own listing of winning resources after each reload, with the files' sizes and times as hints, and keep the stopped branch's reuse across runs. More rounds, and the most saving.
+- **Read packs where they are** (below), which replaces the archive.
+- **Later, a decision of its own:** whether Companion reads the packs where they are, with one reader for the Files tab and the icons, instead of the archive. It would need the game to name each pack's roots, including the overlays it selected, the launcher's assets and the pack filters, and a test against the game's own resolution.
 
 ### 5. `options.txt`
 
@@ -73,7 +78,6 @@ A key rebound in the game shows at once: Companion watches `options.txt` and com
 - A failed client reload followed by the recovery reload; a reload started elsewhere (2).
 - An answer that arrives after its connection ended (2).
 - A catalog captured again the same is not told; a changed one is; a failed one keeps the catalog and retries (2).
-- The same packs and files give the same archive key; a changed file, an overlay, another order give another; a pack without files or a file written a moment ago gives none (4).
 - `options.txt` written with the assignments unchanged; a key rebound (5).
 
 ## Not in this
