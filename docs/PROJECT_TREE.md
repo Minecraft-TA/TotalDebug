@@ -2,11 +2,7 @@
 
 The Project tree is the one part of Companion's window that the systems migration (#112 to #123, [SYSTEMS.md](SYSTEMS.md)) left on its own ways: #120 recorded it under "left as it is". This document lists every part of the tree, what each does today, what moves onto which system, what stays and why, and the finish line and tests of the PR that moves it.
 
-Written on 2026-10-01 and revised the same day after a review by Codex. The review found three gaps:
-
-- The plan compared a snapshot of each root's source while the rows read their owners live.
-- Its reveals waited for the loader to be idle rather than for the roots of their own project.
-- Its inventory of today's behaviors was incomplete.
+Written on 2026-10-01 and rewritten on 2026-10-02, then revised after a review by Codex of the rewrite, which found no serious problem. The first version moved the roots onto a `PageLoader` read off the Swing thread. Three reviews by Codex then found case after case in what that needed: reveals waiting for a fresh roots read, cancelling them while a hidden tree read nothing, restoring rows against roots that changed meanwhile. Decided with the user on 2026-10-02: the roots read no file at all. They are computed on the Swing thread from what owners already published, and the three facts that need the disk come from one small reading. A reveal then finds the roots up to date in the step it runs, as it does today.
 
 ## The parts
 
@@ -58,68 +54,73 @@ Found by reading the code at `52ddd977`. The finish-line tests confirm each poin
 
 ## The design
 
-### Sources: what a root is built from
+### The roots are computed, not read
 
-The read takes, for each root, a **source**: an immutable value of what its rows show. The root's item is built from its source and keeps it. Its rows, including rows loaded later when the user expands them, are built from that source, never from a live owner. A newer source replaces the item. So the source a read compares is always the one the rows came from.
+The tree reads no file to decide its roots. Everything it needs is a value an owner has already published:
+
+| Fact | Owner |
+|---|---|
+| The current project | `CurrentProject` |
+| The catalog's state and the runtime's sources | `PackCatalogService`, the project scope |
+| The change count | `ChangeRecord.count()`, a published count that takes no lock (new): `size()` takes the record's lock, which a change holds while it schedules its save, and the writer's flush can hold that (`ChangeRecord:222-236`, `:286`, `JsonStateWriter:22-39`) |
+| What the game plays, and the server's datapacks | `GameLocation`, `GamePacks` |
+| The current world | `WorldReading.published()`, a new accessor that never blocks; nothing before its first read |
+| Whether the scripts folder and `saves` exist, and whether there are logs | `InstanceFolders` (new, below) |
+| The runtime binding | The project scope |
+
+`FileTreeView.syncRoots()` computes the roots from these on the Swing thread, with no disk access, and hands them to `LazyFileJTree.updateRoots`. It is cheap and has no state of its own beyond the roots it shows, so it runs whenever something may have changed, and a call that finds nothing different changes nothing.
+
+### `InstanceFolders`
+
+A `FileReading` of the project scope, whose value is three facts: whether the scripts folder exists, whether `saves` exists, and whether there are logs or crash reports (`GameLogs.any`). Its reader runs on its strand, as every reading's.
+
+- **When it reads:**
+  - when the project opens;
+  - when the user comes back, as every reading does;
+  - when the game connects or plays another world, since the game makes `saves` and writes its logs;
+  - after Companion made or removed the scripts folder.
+- **Companion's own scripts folder.** `ScriptFiles.create` makes the folder (`ScriptFiles:100`). When it made it, it asks the reading to read again and waits for that read before it returns. `ScriptFiles.create` runs on file work and the reading on the owners' threads, which are separate pools (`Workers:19`, `:58`), so the wait blocks neither a Swing step nor the reading.
+- **`FileReading.refresh()` returns a future** of the read it asked for:
+  - it completes with the value once that read published it or found it unchanged;
+  - a read overtaken by a newer request passes its waiters on to the read that replaces it;
+  - a failed read fails them;
+  - closing the reading cancels them.
+
+  The check against closing and newer requests and the publication happen under the reading's lock in one step. The signal fires and the futures complete after the lock is released.
+- **Its signal** fires as every reading's does (section 1).
+
+### What the tree follows
+
+- **The current project's signals**, through `CurrentProject.follows`, as the window follows the catalog: the catalog, the change record, the world, `playing`, the datapacks and `InstanceFolders`. Each calls `syncRoots()`.
+- **The current project itself**, through `CurrentProject.changed()`, which calls `syncRoots()` too. Roots of another project replace every root.
+- **`runtimeChanged`.** `MainWindow.runtimeChanged` calls `syncRoots()` in place of `refreshRuntimeSources`. The runtime binding has no owner signal; giving it one belongs with the split of `CompanionApplication` in step 6.
+- **The user coming back** lists the loaded Scripts folders again, through `PageLoader.redraws(tree).updates(WindowFocus.returned(), …)`, as before but on the loader.
+
+### Sources: what decides a reload
+
+Each root is built from a **source**, an immutable value of what its rows show. The root's item keeps it, and its rows, also those loaded later when the user expands them, are built from it, never from a live owner. A newer source replaces the item.
 
 | Root | Its source | When it differs |
 |---|---|---|
 | Scripts | Whether the folder exists | The root appears or goes. Its rows are folder listings, refreshed by script actions and on the user's return. |
-| Modpack | The shown `CatalogIndex` and the runtime's sources, compared by identity; the change count; whether there are logs; the catalog's status, for the root's label | The index or the sources: the root and every row loaded below it load again. The count or the logs: the root's own rows. The status alone: the root's row is drawn again, nothing loads. |
-| World | Locally: the world's folder, how many game rules and datapacks it has. On a server: the `playing` value, which says whether it runs TotalDebug, and how many datapacks it named | The root's rows load again. A source of the other kind replaces it. |
+| Modpack | The shown `CatalogIndex` and the runtime's sources, by identity; the change count; whether there are logs | The index or the sources: the root and every row loaded below it load again. The count or the logs: the root's own rows. |
+| World | What its rows show: how many game rules and datapacks the world has, or on a server how many datapacks it named, and whether it runs TotalDebug | The root's rows load again. Another world with the same counts loads nothing, since its rows look the same and open the current World tab. |
 | Decompiled sources | The decompiler of the runtime binding, by identity | The root is replaced |
 | Runtime | The runtime's sources, by identity, and whether they are the game's or local | The root and every row loaded below it load again |
 
-The catalog's shown index is compared rather than its state. `PackCatalogService` keeps the shown index while it captures again (`PackCatalogService:102-111`), so capturing reloads nothing, and every capture that finishes is a new index, which reloads Mods also when only a pack's files changed. The World source holds the counts its rows show, not the whole `WorldReading.World`, whose time, weather and icon change the rows not at all.
-
-**A row keeps its item while its source is the same.** `TreeItem` may name its source. A reload that finds a row with an equal source keeps its node and its item, so a load under way below it goes on. A count-only Modpack update keeps the Mods row and its loads.
-
-**Files that change at the same path.** Runtime rows and mod resource counts come from files. Two triggers cover them:
-
-- a new runtime binding;
-- the local sources' guard (`localGuard().onInvalidated`), which finds the sources again and makes a new `RuntimeSourceCatalog`.
-
-While the game runs, its archives are fixed. Today a `PLAYING` also happens to refresh them; that goes. A rescan that found the same sources still makes a new catalog and reloads Runtime, which is rare enough to accept.
-
-### One loader for the roots
-
-The tree reads its roots through one `PageLoader` with the tree as its page:
-
-- **The first read is when the tree is first shown.** No read happens in the constructor or because the window was built.
-- **Follows:**
-  - `CurrentProject.changed()`;
-  - the current project's catalog, change record, world reading, `playing` and datapacks;
-  - the user coming back (`WindowFocus.returned()`).
-- **The read:**
-  - prepared on the Swing thread, where it takes the current project, its runtime binding, and the owners' published values that never block (the catalog's state, the change count, `playing`, the server's datapacks);
-  - run on file work, where it checks the scripts folder, `saves` and the logs, and takes the world's value (`WorldReading.value()` may block until its first read, so it is never called on the Swing thread);
-  - returns `Roots`: the project, the runtime binding, and each root's source or its absence.
-- **The show, on the Swing thread, with no disk access:**
-  - Roots of another project than the one shown replace every root.
-  - Otherwise, a root that appears is built and inserted at its fixed place, and a root that goes is removed.
-  - A root whose source differs is handled as the sources table says.
-  - A root whose source is the same keeps its node and item.
-  - Only the items inserted or replaced are built, so a dropped read leaves nothing to dispose.
-  - The user coming back (asked through `fired`) also lists the loaded Scripts folders again.
-
-**What changes when a signal fires:** the signals only say when to read. What loads is decided once per read, from the sources:
-
-- A `PLAYING` that leaves the world's counts as they were loads no row.
-- The world's reading publishing another world loads the World rows once.
-
-This is the comparison the resource editor's follow already makes, `record.change(target)` against what it saw, applied per root.
+- **Signals only say when to compute.** What loads is decided from the sources. A `PLAYING` that leaves the counts the World rows show as they were loads no row.
+- **Why the catalog's index and not its state.** The packs and the catalog fire when they may have changed, also with their values equal (section 1). `PackCatalogService` keeps the shown index while it captures again (`PackCatalogService:102-111`), so capturing reloads nothing, and every capture that finishes is a new index.
+- **The Modpack root's label is not part of its source.** The catalog's status is drawn on the root's row from the published state each time the roots are computed, on the item the root keeps. A catalog that fails or becomes stale has no shown index any more (`PackCatalogService:41`, `:189`), so its source changes and its rows load again below, which removes the rows the catalog gave and shows Mods from the runtime's modules.
+- **A row keeps its item while its source is the same.** `TreeItem` may name its source. A reload that finds a row with an equal source keeps its node and its item, so a load under way below it goes on.
+- **Files that change at the same path.** Runtime rows and mod resource counts come from files. The tree reloads them when its sources say so: a new runtime binding, or local sources found again after the local sources' guard found a changed archive. The guard is checked when the runtime index or a class lookup uses it (`LocalSourceGuard:56-70`), not by itself. The tree promises nothing more; checking the local sources when the user comes back belongs to the runtime's owner, with step 6.
 
 ### Reveals
 
-A reveal goes to the roots of the project and runtime binding it was asked for, and only to those:
+A reveal first calls `syncRoots()`, so the roots match the owners' published values in that Swing step, then reveals as today, loading rows below the root on file work.
 
-- **Wait for the right roots.** `FileTreeView.reveal…` takes the project and binding of the navigation that asked. If the shown roots are of that project and binding, the reveal goes ahead. Otherwise it asks the loader for its next read (`PageLoader.next()`, below) and checks again.
-- **Fail when they can never come.** When that project or binding is no longer current, the reveal fails with a `CancellationException`, as `NavigationService` already treats a navigation overtaken by a switch.
-- **A failed read fails the reveal.** When the roots read fails, the reveal fails with that failure, never succeeding into the roots shown before.
-
-This holds whatever order signals and navigations arrive in: a reveal checks what is shown, not whether a read is under way. A reveal asked before the tree was first shown, such as one queued before the window opens (`CompanionApplication:1105`, which does not wait for its navigations), waits until the tree is shown and has read.
-
-A reveal of a script not found under a shown Scripts root lists the loaded Scripts folders again once and tries again, as `revealLocalPath` does today. A tool the Tools menu makes is navigated to without the tree being told (`ToolsMenu:90`), and Show in Project then finds it this way. `refreshDirectory` under a Scripts root not shown yet asks for the next read, which finds the folder and inserts the root. This replaces `ensureScriptsRoot` and its pending fields: script actions during one read share the next one.
+- **A script not found under the Scripts root** lists the loaded Scripts folders again once and tries again, as `revealLocalPath` does today. A tool the Tools menu makes is navigated to without the tree being told (`ToolsMenu:90`), and Show in Project finds it this way.
+- **A path under a Scripts root not shown yet** asks `InstanceFolders` to read again, waits for that read, calls `syncRoots()` and reveals. This replaces `ensureScriptsRoot` and its pending fields.
+- **The caller's validity, to the last step.** `LazyFileJTree.revealItemPath` takes the caller's `stillWanted` check and asks it in the Swing step that selects, expands, scrolls and focuses the row (`LazyFileJTree:462-471`). For a navigation, that is its context as it was when it started. A reveal overtaken while rows load below its root changes nothing on screen.
 
 ### `LazyFileJTree`
 
@@ -127,142 +128,121 @@ A reveal of a script not found under a shown Scripts root lists the loaded Scrip
 - A `BELOW` load under way is not narrowed by a later `ROWS` (as `LazyFileJTree:793-798` does today). An unloaded root stays unloaded.
 - A root inserted or removed above the visible rows keeps the top visible row in place.
 - `refreshRoot(String)`, `refreshRoot(item, below)` and `insertRootNode` go.
-- The per-node loading stays: `revision`, `activeLoads`, the disposal of dropped results, a descendant's failure kept from its parent, and the restoration of expanded and selected rows, which gives way to the user's next action. It is the tree's own loader of its rows, which load as they are expanded, not as the page is shown.
+- The per-node loading stays: `revision`, `activeLoads`, the disposal of dropped results, and a descendant's failure kept from its parent.
+- **Restoring expanded and selected rows** after a reload stays, with two changes. A restoration belongs to the interaction it started in: it captures the tree's interaction count when its reload began, not when its delayed work finishes (`LazyFileJTree:686-704`). And a reveal that selects its row ends any restoration under way, so a restoration that finishes later cannot put back the selection the reveal replaced.
+- **`restoreItemPath`**, which script actions use to put back the rows they moved (`ScriptFileActions:453`), takes the action's validity. It checks validity, and that the node is still in the tree, in the step that selects or expands (`LazyFileJTree:802-815`). A cancelled restoration completes as cancelled, so the action's busy state clears.
 - A test-visible count of loads per node, as `PageLoader.reads()`, lets tests count.
 
 ### The decompiled sources row
 
-The row keeps its subscription to its decompiler's `cached` signal, recorded in SYSTEMS.md as an exception:
+The row keeps its subscription to its decompiler's `cached` signal, recorded in SYSTEMS.md as an exception. The decompiler belongs to one runtime binding, which no signal announces (step 6), and the row is built for one binding and replaced with it. It subscribes when it is built and lets go when it is replaced or removed. On a fire it loads its root again only if the root's rows are loaded, collapsed or not; a root never expanded stays unloaded, where today it loads in the background.
 
-- **Why a loader cannot follow it:** the decompiler belongs to one runtime binding, and no signal says when the binding changes (D2). The row is built for one binding and replaced with it.
-- **Lifetime:** it subscribes when the show builds it for insertion or replacement, and lets go when it is replaced or removed. A dropped read builds none.
-- **What changes:** on a fire it loads its root again only if the root is loaded. Today it also loads a collapsed root in the background.
+### `findJrtModule`
 
-### `runtimeChanged`
-
-`MainWindow.runtimeChanged` asks the tree's loader to read, in place of `refreshRuntimeSources`. The runtime binding has no owner signal. Giving it one is its own change, because the status bar, the editor's analysis, navigation and the actions follow it too; it belongs with the split of `CompanionApplication` that A4 brings. The reveals do not depend on this call's timing, since they check the binding of the shown roots.
+Revealing a JDK class finds its module on file work before the reveal, instead of listing the JDK's modules on the Swing thread (`FileTreeView:525`).
 
 ### What is deleted
 
-From `FileTreeView`:
-
-- `reloadProfile`, `refreshModpack`, `ensureScriptsRoot`, `hasScriptsRoot`;
-- `pendingScriptsProject`, `pendingScriptsRoot`, `removeWorldListener`, `stopFollowingFocus`;
-- `displayedProject`, `disposed` and the `Supplier<ProjectScope>` it is built with. The shown `Roots`, the loader's disposal and the `CurrentProject` take their places.
-
-From `MainWindow`:
-
-- `changesRecorded`, and its follow;
-- the tree's call in `catalogChanged`, which keeps refreshing the editor tabs' identities and Search Everywhere;
-- `refreshRuntimeSources`;
-- the tree's part of `refreshProfile`.
+- From `FileTreeView`: `reloadProfile`, `refreshModpack`, `ensureScriptsRoot`, `hasScriptsRoot`, `pendingScriptsProject`, `pendingScriptsRoot`, `removeWorldListener`, `stopFollowingFocus`, `displayedProject`, `disposed` and the `Supplier<ProjectScope>` it is built with. The shown roots, the follows' handles and the `CurrentProject` take their places.
+- From `MainWindow`: `changesRecorded` and its follow; the tree's call in `catalogChanged`, which keeps refreshing the editor tabs' identities and Search Everywhere; `refreshRuntimeSources`; the tree's part of `refreshProfile`. Its subscription to the item icons is removed when the window closes.
+- `GameLogs.any` and the folder checks on the Swing thread.
 
 ### What stays
 
-- **`ScriptFileActions`** refreshes the folders it changed and restores selection and expansion: the outcome of its own action, which goes to whoever started it (section 1).
-- **The busy gating** of script actions, the relocation of open scripts, history and breakpoints, the creation parent, the duplication of unsaved drafts, the refusal for running scripts and breakpoint scripts, and deleting to the recycle bin.
+- `ScriptFileActions` refreshes the folders it changed and restores selection and expansion: the outcome of its own action (section 1).
+- The busy gating of script actions, the relocation of open scripts, history and breakpoints, the creation parent, the duplication of unsaved drafts, the refusal for running scripts and breakpoint scripts, and deleting to the recycle bin.
 
 ## New in the systems
 
-Both are recorded in SYSTEMS.md with this PR.
-
-**`PageLoader.next()`** (section 3) asks for a read and returns a future of the result shown by a read that started after the call. Its contract, each point tested:
-
-- **A request during a read:** the running read's result is dropped, as today, and the future waits for the next read.
-- **A hidden or held page:** the future waits until the page is shown and released and has read.
-- **A read the page cancels**, as `hold` does: the future waits for the read after release.
-- **A failed read:** the future fails with that failure.
-- **A `prepare` that returns null** (nothing to read): the future completes with no value.
-- **`show` asking for another read:** the future completes with the result it was waiting for, and the new request does not delay it.
-- **Disposal:** the future fails with a `CancellationException`.
-
-**`PageLoader.follows(CurrentProject, Function<ProjectScope, Signal>)`** (sections 1 and 3) follows the named signal of whichever project is current. It is built on `CurrentProject.follows` and keeps its handle, which the loader's disposal removes. It hands on to the loader in the Swing step `CurrentProject.follows` already uses, with no second hop. A fire from a project no longer current is not told, as `follows` already ensures.
-
-SYSTEMS.md section 3 also records the tree: its rows load per node as they are expanded, its roots are compared by source, and the decompiled sources row keeps its subscription (D4).
+- **`InstanceFolders`**, a reading of the project scope (section 2), with its owner table row.
+- **`FileReading.refresh()` returning a future** of the read it asked for.
+- **`FileReading`'s publication made one step with closing and newer requests** (listed in "Where the code still differs"): a `close` or a newer request between its check and its publication no longer lets one more value out. `InstanceFolders` is the reading that waits on `refresh()`, so this belongs here.
+- **`WorldReading.published()`**, the world as read last, without blocking.
+- **`ChangeRecord.count()`**, the number of changes in effect, published without the record's lock.
 
 ## Decisions
 
 | | Decision | Recommendation |
 |---|---|---|
-| D1 | How the roots load | One loader for all roots, each root reloaded by comparing the source its rows were built from. A loader per root could also work; one loader gives one value to compare a reveal's project and binding with. |
-| D2 | The runtime binding | `runtimeChanged` stays a call that asks the tree to read; a signal for the binding comes with A4. The reveals do not depend on either. |
-| D3 | When the tree first reads | When it is first shown, as every page. Reveals asked earlier wait. |
-| D4 | The decompiled sources row | Keeps its subscription to its own decompiler, recorded as an exception, until the binding has a signal (D2); a collapsed root no longer loads. |
-| D5 | A project retired without a switch | Not a case: `retire` is followed by `makeCurrent` in the same switch (`CompanionApplication:700-718`). The test for it is replaced by one of the real switch, which publishes no project between the two. |
-| D6 | The Logs row | Appears, or goes, when the user comes back after the game wrote its first log or the logs were deleted. The tree is not told while the user stays in Companion. |
-| D7 | An architecture rule for subscriptions | `SystemsRulesTest` counts calls to `Signal.subscribe` in `ui/` per file, with how many each file may make and why, as its other rules do. Subscriptions to notifications and script runs, which are events, are not counted. |
+| D1 | How the roots are decided | Computed on the Swing thread from owners' published values; no read of the tree's own |
+| D2 | The runtime binding | `runtimeChanged` stays a call that computes the roots; a signal for the binding comes with step 6 |
+| D3 | The three facts that need the disk | One reading, `InstanceFolders`, read when the project opens, on the user's return, on the game connecting or playing another world, and after Companion made the scripts folder |
+| D4 | The decompiled sources row | Keeps its subscription to its own decompiler, recorded as an exception, until the binding has a signal; a root whose rows were never loaded stays unloaded |
+| D5 | A project retired without a switch | Not a case: `retire` is followed by `makeCurrent` in the same switch (`CompanionApplication:700-718`) |
+| D6 | The Logs row and the World root | Appear, or go, when the game connects or plays another world, and when the user comes back after logs or `saves` were made or deleted. Not while the user stays in Companion with no game connected. |
+| D7 | Architecture rules | `SystemsRulesTest` counts calls to `Signal.subscribe` in `ui/` per file, with how many each file may make and why. Subscriptions to notifications and script runs, which are events, are not counted. The shared-pool rule also catches `CompletableFuture.delayedExecutor` without an executor; its three calls move to `Workers.later`. |
 
 ## Finish line
 
 Each is a test along the user's path, unless it says otherwise:
 
-- The window is built as the application builds it and shown offscreen (`UiTestScope.show`).
-- The starting state is stated per test.
-- Loads are counted per node from the action until the tree is settled.
-- The user coming back is told through `WindowFocus.returned()`.
+- the window is built as the application builds it and shown offscreen (`UiTestScope.show`);
+- loads are counted per node from the action until the tree is settled;
+- the user's return is told through `WindowFocus.returned()`.
 
 **New behavior.** These are expected to fail on today's code; each is run there first to confirm.
 
-1. **Singleplayer world.** The Scripts, Mods, World and one Runtime archive rows are expanded. Joining another world loads the World rows once, after the world's reading published it. No other node loads, and the archive is not indexed again. Joining the same world again loads nothing.
-2. **Server.** Joining one adds the World root. Its rows load once when the server named its datapacks.
-3. **The user coming back** reads the roots once and lists the loaded Scripts folders again. A Logs row appears after a first log, as a load of the Modpack root's own rows, and goes when the logs were deleted. Nothing else loads.
+1. **Singleplayer world.** The Scripts, Mods, World and one Runtime archive rows are expanded. Joining another world whose game rules or datapacks count differently loads the World rows once, after the world's reading published it. No other node loads, and the archive is not indexed again. Joining a world with the same counts loads nothing.
+2. **Server.** The game plays a singleplayer world, with the World rows expanded. Joining a server keeps the World root; its rows load when `playing` changes and again when the server named its datapacks, and no other node loads.
+3. **The user coming back** lists the loaded Scripts folders again.
+   - A Logs row appears after a first log, as a load of the Modpack root's own rows, and goes when the logs were deleted.
+   - A World root appears after `saves` was made, and goes when it was deleted.
+   - Nothing else loads.
 4. **A count-only update during a load.** A change recorded while the Mods row loads lets that load finish and does not start it again.
-5. **An unrelated update during a load.** A roots update while a Runtime archive loads lets that load finish.
-6. **A failed roots read.** A reveal asked then fails with the read's failure.
+5. **The catalog failing** removes the rows it gave, as a load of the Modpack root and the rows below; no other root loads.
+6. **An unrelated update during a load.** A roots update while a Runtime archive loads lets that load finish.
+7. **No disk on the Swing thread, and no lock.** Computing the roots after a recorded change, a catalog, `PLAYING` and the window opening touches no file on the Swing thread. With `InstanceFolders`' read held, and with the change record's writer held in a flush, the Swing thread answers, and the roots show the last published values.
+8. **A reveal overtaken** while rows load below its root selects nothing.
+9. **Restoration after a reveal.** A Scripts reload whose restoration still loads rows when a reveal selects a Modpack row leaves the reveal's selection.
+10. **A script action overtaken.** A move whose project is replaced before its rows are put back selects and expands nothing, and the action ends.
+11. **The first or last change** makes the Modpack root appear or go without loading any other root again.
 
 **Kept behavior.** These pass on today's code and must keep passing.
 
-7. **A change recorded** loads the Modpack root's own rows once and nothing below. The first change makes Modpack appear and the last one, without a catalog, makes it go.
-8. **A catalog captured** loads the Modpack root and every row loaded below once, and refreshes the editor tabs' identities and Search Everywhere. Capturing again while a catalog is shown loads nothing.
-9. **A runtime binding installed, closed, or local sources found again** replaces the Runtime and decompiled sources roots, with the label Runtime or Sources. A navigation queued for the new binding reveals its row. A local archive replaced at the same path shows its new entries.
-10. **A project switch** shows only the new project's roots. A reveal asked for the old project fails as cancelled. A roots read for the old project, held before it runs, is not shown.
-11. **Scripts.** The first script created from the tree makes the Scripts root and is revealed. A tool made from the Tools menu into an already loaded `tools` folder is found by Show in Project.
-12. **Opening the window** reads the roots once, when the tree is first shown. A navigation queued before reveals after it.
-13. **The Swing thread stays free.** While a roots read is held, the Swing thread answers and the tree is unchanged.
-14. **Show in Project for every kind of target:**
+12. **A change recorded** loads the Modpack root's own rows once and nothing below. Show in Project reaches the Changes row right after the first change.
+13. **A catalog captured** loads the Modpack root and every row loaded below once, and refreshes the editor tabs' identities and, while it is shown, Search Everywhere. Show in Project reaches a mod of the new catalog right after it became ready. Capturing again while a catalog is shown loads nothing.
+14. **A runtime binding installed or closed, or local sources found again** after a class lookup found a changed archive, replaces the Runtime and decompiled sources roots, with the label Runtime or Sources. A navigation queued for the new binding reveals its row.
+15. **A project switch** shows only the new project's roots.
+16. **The World root without `saves`.** On a server it shows without `saves`. The connected game playing a first singleplayer world adds it.
+17. **The first script created** from the tree, which makes the Scripts folder, shows the Scripts root and is revealed.
+18. **A tool made from the Tools menu** into an already loaded `tools` folder is found by Show in Project.
+19. **Show in Project for every kind of target**, each selecting, expanding, scrolling to and focusing its row:
     - a mod, other namespaces, single-kind content, configuration, resources, logs, changes and key bindings;
     - the World tabs, and the fallback to the World root for a tab it has no row for;
     - a library, a module with several sources, and a JDK class;
     - a local file, an archive entry and a script folder.
 
-    Each selects, expands, scrolls to and focuses its row.
-
 **How reads are held.**
 
-- **A read held before it runs:** fill the file workers with blocked tasks, wait until all of them started, and release them in `finally`.
-- **A load held while it runs:** use a latched row source, as `RootRefreshTest` and `FileTreeRootPreparationTest` do.
+- A row load runs on the file workers: fill them with blocked tasks before it runs, released in `finally`, or use a latched row source, as `RootRefreshTest` and `FileTreeRootPreparationTest` do.
+- `InstanceFolders` reads on the owners' threads, which a test fills the same way.
+- The change record's writer is held by a test file system or a blocked flush, whichever the existing `ChangeRecord` tests use.
 - No production hook is added for a test.
 
 ## Tests that change
 
 | Test | Change |
 |---|---|
-| `FileTreeRootPreparationTest` | Becomes the loader's cases: refreshes during one read share the next one; a switch during a held read shows only the new project's roots; disposal drops the read. The `retire` case becomes the real switch (D5). |
-| `FileTreeRefreshTest` | Builds the tree with a `CurrentProject`, shows it, and waits for `next()` instead of calling `reloadProfile` |
+| `FileTreeRootPreparationTest` | Becomes the case of a Scripts folder made by Companion: the reading reads again, the root appears, and nothing else is rescanned; a switch while the reading reads shows only the new project's roots |
+| `FileTreeRefreshTest` | Builds the tree with a `CurrentProject` instead of calling `reloadProfile` |
 | `RootRefreshTest` | Tests `updateRoots` with `ROWS` and `BELOW`, `BELOW` under way not narrowed by `ROWS`, and an unloaded root left unloaded |
-| `LazyFileJTreeTest` | Ported from `refreshRootNodes` to `updateRoots`, keeping its cases: loaded folders kept, expansion kept, a selection no longer present removed |
-| `LocalModSourcesTest` | Shows the tree and waits for the roots |
-| `ScriptFileActionsTest`, `NavigationOperationTest`, `ProjectSwitchLifecycleTest`, `FileTreeViewMenuTest` | Build the tree with a `CurrentProject`. Reveals take a project and binding. |
-| `PageLoaderTest` | Gains `next()`, each point of its contract, and the project follow |
-| `SystemsRulesTest` | Gains the subscription rule (D7) |
+| `LazyFileJTreeTest` | Ported from `refreshRootNodes` to `updateRoots`, keeping its cases |
+| `LocalModSourcesTest`, `ScriptFileActionsTest`, `NavigationOperationTest`, `ProjectSwitchLifecycleTest`, `FileTreeViewMenuTest` | Build the tree with a `CurrentProject` |
+| `FileReadingTest` | Gains `refresh()`'s future (completed, passed on when overtaken, failed, cancelled on close) and a close or newer request between a read and its publication |
+| `ChangeRecordTest` | Gains `count()` answering while a save is scheduled and its writer flushes |
+| `SystemsRulesTest` | Gains the rules of D7 |
 
 ## One PR, its commits
 
-The risk is in the reveals (`next()` and the project and binding they check) and in keeping rows whose source is the same. The rest repeats proven patterns. The PR has four commits, each of which compiles and passes:
+Stacked on step 1, which changes `NavigationService` too. The risk is in `InstanceFolders` and the wait after Companion makes the scripts folder, and in keeping rows whose source is the same. Each commit compiles and passes:
 
-1. `PageLoader.next()` and the project follow, with their tests and SYSTEMS.md.
-2. The kept-behavior tests (7 to 14), passing on the old tree.
-3. The move:
-   - `LazyFileJTree.updateRoots` and row sources;
-   - the root items built from their sources;
-   - `FileTreeView` on its loader, with reveals by project and binding;
-   - `findJrtModule` on file work;
-   - `MainWindow` and `CompanionApplication` without their pushes;
-   - the tests that change, and the new-behavior tests (1 to 6). While developing, these run red against the old tree first.
-4. The subscription rule (D7).
+1. `FileReading`: `refresh()`'s future and its publication made one step with closing and newer requests; `WorldReading.published()`; `ChangeRecord.count()`; `InstanceFolders`.
+2. The kept-behavior tests (12 to 19), passing on the old tree.
+3. The move: `LazyFileJTree.updateRoots`, row sources and restoration; the roots computed by `syncRoots()`; the follows; reveals with their validity; `findJrtModule` on file work; `MainWindow` and `CompanionApplication` without their pushes; the tests that change; the new-behavior tests (1 to 11).
+4. The architecture rules (D7) and the three `delayedExecutor` calls on `Workers.later`.
 
 ## Not in this
 
-- **The runtime binding as state with a signal**, and the other `CompanionUi` calls: `refreshProfile` for the status bar and the actions, `runtimeChanged` for the editor and navigation. They come with the split of `CompanionApplication` at A4.
-- **Restructuring `LazyFileJTree`** beyond `updateRoots` and row sources.
-- **`makeCurrent` firing the current project's signal while holding `lifecycleLock`.** This is against section 1. Its followers (`CurrentProject.follows`) take their own lock and subscribe and unsubscribe under it, without calling back into the application, so no lock order is inverted today. Moving the fire out of `lifecycleLock` changes the order of the switch, and is its own change.
+- The runtime binding as state with a signal, and the other `CompanionUi` calls; they come with the split of `CompanionApplication` in step 6.
+- Restructuring `LazyFileJTree` beyond `updateRoots`, row sources and restoration.
+- `makeCurrent` firing the current project's signal while holding `lifecycleLock`, listed in SYSTEMS.md for step 6.

@@ -8,7 +8,7 @@ A feature adds only what is its own: how to read and write its values, and how t
 
 Companion shows state that others own: the game, and files on disk that the game, the player and Companion all write. For each piece of it, a feature has to answer the same questions: where the value comes from, how it learns of a change, on which thread it reads, what happens while its page is hidden, when two reads overlap, who else must hear of it, and which answer belongs to which request. Every feature answered them again:
 
-| Job | Ways it is done today |
+| Job | Ways it was done before the migration |
 |---|---|
 | Tell that something changed | 27 `add…Listener` methods; about a dozen classes keep their own list of listeners, which run on whichever thread saw the change; some pass details, as `GameLocation.Change` |
 | Know which read is the newest | A counter per class for the same read repeated: `KeyAssignments.generation`, `PageLoader`'s `again`; owners also guard between requests of different kinds, as `ItemIconService.adoptions` and `PackCatalogService.generation`, which is their job |
@@ -27,7 +27,7 @@ State moves one way. A page learns of a change only through a signal, and reads 
 
 ```text
 game message ──────────────────────────────────┐
-file on disk ─► reading (shown, user back) ─────┼─► owner compares ─► signal (if different) ─► page loader ─► read ─► show
+file on disk ─► reading (shown, user back) ─────┼─► owner compares ─► signal (as its contract says) ─► page loader ─► read ─► show
 pipeline write ─────────────────────────────────┘
 
 page action ─► change pipeline ─► project's write queue ─► owner ─► signal
@@ -39,7 +39,25 @@ Every piece of state Companion shows has one owner: a service of the project sco
 
 > Each state owner updates its state through one serialized path and publishes immutable snapshots. Background reads return results to that path; they never modify owner state directly. Consumers use published snapshots. External changes are rechecked before writes.
 
-The serialized path is a `Strand`: the owner's tasks run one at a time and in order, on the shared threads of `Workers`, not on a thread of its own. It rules out races within Companion, such as a page's read and the owner's own read disagreeing about which one the next change is told against. It does not stop the game or an editor from changing a file meanwhile: a published snapshot is consistent but can become outdated, so conflict checks at the write, incomplete files and superseded results are still handled, once, in the owner. The owner holds the current value and compares every new one with it. It fires a `Signal` only when the value differs, so everything downstream can trust that a signal means a change. The comparison is the owner's, of its domain values (parsed assignments, the enabled packs, the catalog), which have a meaningful equality; nothing compares what a page shows, such as images or editor models.
+The serialized path takes one of two forms, chosen by how the owner gets its value:
+
+- **A `Strand`, for an owner that reads its value itself.** The owner's tasks run one at a time and in order, on the shared threads of `Workers`, not on a thread of its own. `FileReading` works this way, and with it `KeyBindingControl`'s assignments and `WorldReading`. A strand rules out races within Companion, such as a page's read and the owner's own read disagreeing about which one the next change is told against.
+- **The owner's lock, for an owner that is told its value**, by a game message, an answer or a write. The owner takes its lock only to replace its published value, releases it, then fires. `GameLocation`, `PackCatalogService` and `ItemIconService` work this way. `ChangeRecord` does too, except that it also schedules its save while holding its lock, and its readers take that lock (listed below). `GamePacks` does too, except that a disconnect clears its fields one by one without the lock (listed below). `ResourceEdits` publishes through the project's write queue: an edit lands in its write task, a counter of landed files tells whether one did, and the working pack is kept under `InstanceState`'s lock.
+
+Neither stops the game or an editor from changing a file meanwhile. A published snapshot is consistent but can become outdated, so conflict checks at the write, incomplete files and superseded results are still handled, once, in the owner. The comparison is the owner's, of its domain values (parsed assignments, the enabled packs, the catalog), which have a meaningful equality; nothing compares what a page shows, such as images or editor models.
+
+**What a fire means.** A signal says one of two things, and each owner says which in the table below:
+
+- **Changed:** the owner compared and its value differs. `GameLocation`'s process and `playing`, every `FileReading`, `ItemIconService` and `ChangeRecord` fire this way. Three announcements count as changes too, though no value was compared:
+  - the first value a `FileReading`'s `refresh()` publishes where none was published before (a first value read by `value()` is not told: whoever asked has it; a refresh after it is told only if it differs);
+  - a `FileReading` that read successfully after a failed read, also with the value before, since a page may show the failure;
+  - a new connection, on which `GameLocation` announces the process and `playing` the game told before it.
+- **May have changed:** the owner was told something that can change what depends on it, though its own value may compare equal.
+  - The packs and the catalog fire this way, since the files of a pack can change under a message that names the same packs. A catalog captured again is told even with the same content, because the reload that captured it may have changed a pack's files. The catalog also fires when it fails or becomes stale; the packs fire on both sides when the game disconnects, and the datapacks when the client's datapack format changes.
+  - A new connection is told as one, whatever it is.
+  - The decompiler's `cached`, `ResourceEdits.edited` and the index status tell that something happened.
+
+A follower of a "may have changed" signal reads again; for a page, that is the whole cost. A follower that would do more than read, such as the Project tree reloading rows below a root, decides from what the owner holds, not from the fire (section 3).
 
 ```java
 public final class Signal {
@@ -64,19 +82,20 @@ public final class Signal {
 
 Owners:
 
-| Owner | Signals | Replaces |
-|---|---|---|
-| The application's projects | current project (`CurrentProject`, whose `follows` moves to the next project and drops what the one before told) | the scope checks in `CompanionApplication`'s relays |
-| `PackCatalogService` | catalog | `addListener` |
-| `GamePacks` | resource packs, datapacks | `addListener(side)`, `addResourcePackListener`, `addDatapackListener` |
-| `ChangeRecord` | changes | `addListener` |
-| `GameLocation` | connection, process, playing | `addListener(Consumer<Change>)` |
-| `WorldReading` (new) | world | `WorldReadings`, which is deleted: it reads the current world's folder itself |
-| `KeyBindingControl` | assignments | `KeyAssignments`, folded into it, and `KeyBindingControl.addAssignmentListener` |
-| `GameLogs` | the listed logs and crash reports | the Logs page's and the tree's own listing |
-| `ItemIconService` | icons | `addListener` |
-| `ResourceEdits` | edits, working pack | `addEditListener`, `addWorkingPackListener` |
-| `RuntimeIndexService` | status | `addStatusListener`, and `CompanionApplication.lastIndexStatus` |
+| Owner | Signals | Fires | Replaces |
+|---|---|---|---|
+| The application's projects | current project (`CurrentProject`, whose `follows` moves to the next project and drops what the one before told) | Changed | the scope checks in `CompanionApplication`'s relays |
+| `PackCatalogService` | catalog | May have changed: each catalog that becomes ready, fails or becomes stale, and a capture that starts with none shown | `addListener` |
+| `GamePacks` | resource packs, datapacks | May have changed: each pack message, Companion's own pack writes, a disconnect (both sides), and the datapacks on each `playing` change and each change of the client's datapack format | `addListener(side)`, `addResourcePackListener`, `addDatapackListener` |
+| `ChangeRecord` | changes | Changed: a change recorded, replaced or dropped | `addListener` |
+| `GameLocation` | connection, process, playing | Connection: each new connection and each end. Process and playing: changed, and announced on a new connection | `addListener(Consumer<Change>)` |
+| `WorldReading` | world | Changed, the first value a refresh publishes where none was before, and a read after a failure | `WorldReadings`, which is deleted: it reads the current world's folder itself |
+| `KeyBindingControl` | assignments | Changed, the first value a refresh publishes where none was before, and a read after a failure | `KeyAssignments`, folded into it, and `KeyBindingControl.addAssignmentListener` |
+| `ItemIconService` | icons | Changed | `addListener` |
+| `ResourceEdits` | edits, working pack | Edits: when an edit finishes and some file landed in the pack since it started, its own or an edit's beside it. Working pack: each choice | `addEditListener`, `addWorkingPackListener` |
+| `RuntimeIndexService` | status | Each status update | `addStatusListener`, and `CompanionApplication.lastIndexStatus` |
+
+The logs and crash reports have no owner: the Logs page reads them whenever it is shown (section 2).
 
 **Not state, and staying as they are:** events inside a subsystem that carry what happened, such as the debugger's session events (`DebuggerSessionController`, `MicrosoftJavaDebugEngine`, `DebuggerEditorPresentation`), the editor's caret and analysis (`AbstractCodeViewPanel`, `ASTCache`), search matches (`SearchManager`), the editor tabs' selection, script runs (`EditorScriptRunService`, `CompanionSession.addExecutionResultListener`) and `NotificationCenter`. Settings and the theme (`GlobalConfig`'s property listeners, `ThemeManager`) also keep theirs: they work, are not game or project state, and caused none of the problems above; they move only if a feature needs them to. The architecture test (section 7) lists them.
 
@@ -87,7 +106,7 @@ Nothing watches the files others write, apart from one case. Who wrote a file de
 | Who wrote it | How Companion learns of it |
 |---|---|
 | The connected game | Its messages: packs, `PLAYING`, the answers to changes and reloads, and that it saved changed key bindings (section 6) |
-| Companion | The owner reads again after the write and fires if the value differs (section 5) |
+| Companion | The owner reads again after the write, or takes what it wrote, and fires as its contract in section 1 says (section 5) |
 | Another program, or a game without a connection | What shows the file reads it when it is shown, and again when the user comes back to Companion from another program (`WindowFocus.returned()`: a window of Companion taking the focus after Companion lost it to another program, which the main window tells of; Companion's first window opening is no return) |
 | A program Companion opened a file in | `FileWatch`, which takes its saves at once (below) |
 
@@ -96,7 +115,7 @@ A value that others than its page need is held by its owner in a `FileReading`: 
 ```java
 FileReading<Map<String, Assignment>> assignments = new FileReading<>(
         () -> KeyBindings.readOptions(options));  // reads the whole value; a missing file is a value too
-assignments.changed();                           // fires only when a read found another value
+assignments.changed();                           // fires on another value, a refresh's first value, or a success after a failure
 assignments.value();                             // the published snapshot; read now, on the strand, where none was read yet
 assignments.refresh();                           // after Companion's own write, or when the game told of a change
 ```
@@ -104,7 +123,7 @@ assignments.refresh();                           // after Companion's own write,
 Its whole contract, which `FileReading`'s documentation states the same way:
 
 - **Reads run one at a time, in order, on the reading's strand**, whoever asks. `value()` returns the value published last, or reads it now where none was, so a page that asks first gets the value later changes are told against.
-- **`refresh()` reads once after it was asked**; requests made while one waits are that one, so the game playing another world, which both `playing` and the datapacks tell of, reads the world once. A read under way when a request is made publishes nothing, since the read asked for is newer: the world the game left is never shown as current after it left. The first value a refresh reads is told, for followers that show it without asking, as the World tab's title.
+- **`refresh()` reads once after it was asked**; requests made while one waits are that one, so the game playing another world, which both `playing` and the datapacks tell of, reads the world once. A read under way when a request is made publishes nothing, since the read asked for is newer: the world the game left is never shown as current after it left. A refresh's first value is told where no value was published before, for followers that show it without asking, as the World tab's title; after that a refresh is told when it found another value or recovered from a failure.
 - **`refresh()` returns the read it asked for**: its future completes with the value once that read published it or found it unchanged, passes to the newer read that overtook it, fails with a failed read and is cancelled by closing. Whether the reading closed or a newer request came is checked in the step that publishes, under the reading's lock; the signal fires and the futures complete after it.
 - **`published()` answers without reading or waiting**: the value read last, or nothing before the first read. A follower that computes what it shows on the Swing thread, as the Project tree, reads this, never `value()`.
 - **The user coming back refreshes a value read before**; a value nobody asked for stays unread.
@@ -113,7 +132,7 @@ Its whole contract, which `FileReading`'s documentation states the same way:
 - **A reading's value is a domain value with a meaningful equality**, such as parsed assignments, and what it holds decides what fires: the volume changing in `options.txt` fires nothing.
 - **What moves is the reader's.** The current world's reader asks the game location which world is current at each read, and its owner asks it to read again when the game connects, plays another world or leaves one, and after Companion changed the datapacks. Keeping the value read before is for the same world read again: another world that fails to read is published without what it holds, so nothing shows or changes the world before as if it were current.
 - **Three readings:** the keys `options.txt` assigns (`KeyBindingControl`); the current world (`WorldReading`), which the Project tree, the World tab's title and the change pipeline use beside their pages; and the instance's folders (`InstanceFolders`): whether the scripts folder and `saves` exist and whether the game wrote logs or crash reports, which the Project tree's roots need. The instance's folders are read when the project opens, when the user comes back, when the game connects or plays another world, since the game makes `saves` and writes its logs, and after Companion made the scripts folder. A page that is the only reader of its files, as the logs, the configuration files, the resource packs and the Changes page, reads whenever it is shown and when the user comes back while it is shown (`readsWhenShown`). The Project tree lists its loaded Scripts folders again then; the decompiled sources follow the decompiler's `cached` signal.
-- **Caches are allowed where keyed by what they cache**, a file's size and time or its hash, as `TextureThumbnails`, `CatalogIcons` and the parsed logs are. A cache is never the truth another part reads.
+- **Caches are allowed where keyed by what they cache**, a file's size and time or its hash, as the parsed logs are, or emptied by the owner's signal, as `CatalogIcons` is on the catalog's. A cache is never the truth another part reads. `TextureThumbnails` and `ModLogoIcons` are keyed by the resource and the file's place only, so they keep an image after the file was replaced at the same path (listed below).
 
 **Adopting a file is a write, not a reading.** A texture opened in another program from Companion is taken into the pack as that program saves it, while the user stays in the editor and looks at the game. This is the one watch: `FileWatch` tells `ExternalEdits` that a followed file was written, on its one thread; `ExternalEdits` keeps the file's baseline, waits until writes stopped, checks that the image is complete, and adopts it on the project's write queue through the pipeline. Before it records a change or asks for a reload, the adoption compares the saved content with what the pack already holds, by hash, and does nothing when they are the same: a notification of content Companion itself wrote, or a second notification of one save, must not record or reload again. Deduplication happens before side effects, in the owner, never after them in a page. A file whose folder cannot be watched is not opened, and the user is told why. Every opening watches the file anew, so one whose folder was removed and made again is followed again.
 
@@ -131,13 +150,13 @@ this.loader = new PageLoader<>(this::read, this::show, this::fail)
 ```
 
 - **It reads when the page is first shown**, never in a constructor and never because of a navigation.
-- **While the page is hidden, it only notes that a followed signal fired**, once per source however often it fired, and reads once when the page is shown again. No read runs for a hidden page, whoever asks, the page itself too, as to check a finished read against a later change. A page shown again with nothing changed reads nothing, unless its last read failed, as for a file read while it was written.
-- **One read at a time, newest wins.** The loader shows every result it gets; it does not compare results, since owners only signal real changes.
+- **While the page is hidden, it only notes that a followed signal fired**, once per source however often it fired, and reads once when the page is shown again. No new read starts for a hidden page, whoever asks, the page itself too, as to check a finished read against a later change. A read already running when the page is hidden still finishes and is shown. A page shown again with nothing changed reads nothing, unless its last read failed, as for a file read while it was written.
+- **One read at a time, newest wins.** The loader shows every eligible result, and drops one a newer request, a hold, a `cancel` or the page's disposal overtook. It compares nothing. A followed signal may fire with nothing the page shows changed (section 1); the page then reads once for nothing, which is its whole cost. A page made of parts that cost more to redo than to compare, as the roots of the Project tree, keeps for each part the owner values it was built from, and redoes only a part whose values differ.
 - **Reads run on file work, results are shown on the Swing thread.**
 - **`show` keeps what the user chose:** the selection and scroll position of rows that are still there (`Tables.keepingSelection`).
 - **A selection a navigation asked for lasts while its page is shown** (`PageLoader.Request`), such as a key binding to show before the keys are read. A new request replaces it, and a generic one only drops it. The page applies it when a read lists it, and drops it when a read that succeeded does not, or when the user chooses for themselves. The loader drops it when the page becomes hidden after the request: leaving the page, by a navigation or a click on another tab, ends what it was asked for. A category or kind asked for in a browser is not a page request: it settles against the listing shown when it arrives, or against the first listing when none is shown yet, so All chosen again is the user's.
 - **A write checks where it goes when it is made**, not by what the page last read: the resource editor's save refuses a pack the tab no longer saves into, as the change pipeline refuses a copy changed since.
-- **A page that writes holds its reads** (`hold`, `release`): while its save runs, a read under way is not shown, since it may predate the write, and followed changes wait as while the page is hidden; released, the page reads once what concerned it meanwhile. A page with unsaved changes that must not be replaced by a read (`ConfigPanel`) holds its reads the same way while they last. A page does not read again because it saved; it hears the owner's signal like every other follower.
+- **A page that writes holds its reads** (`hold`, `release`): while its save runs, a read under way is not shown, since it may predate the write, and followed changes wait as while the page is hidden; released, the page reads once what concerned it meanwhile. A page with unsaved changes keeps them across its reads: `ConfigTextEditor.load` replaces the text only while it is not modified (`ConfigTextEditor:85-87`), so a configuration page reads on but shows the user's draft. A page does not read again because it saved; it hears the owner's signal like every other follower. A save that found a conflict, as a copy changed since, or a change recorded by another save meanwhile, may ask for a read, since the page then knows what it shows is outdated. The configuration pages read again after their own successful write (`ConfigWriter:160`, wired to `load` by `ConfigPanel:105` and `ConfigFilePanel:35`), listed below.
 - **A follow may say whether a change concerns the page**, asked when the page would read: the resource editor follows the whole change record, but only its own file's entry, and not its own save's. A read's preparation may also ask which followed signals led to it (`fired`): the resource editor lets Save wait only for a read after a pack change, which may move it to another pack, not for one after an edit elsewhere.
 - **A read never changes an owner**, with one exception: the Changes page's read drops a change whose file holds its original value again, put back outside Companion (`ChangeRecord.observed`), and reads whenever it is shown. The configuration and resource files have no owner that reads them, so an owner would notice only when this page asked it to read anyway. Decided on 2026-09-30 instead of a step that moved the check into the owners.
 - A part of a page that reads on its own, such as the resources of a definition, has its own loader with that part as its page.
@@ -161,12 +180,12 @@ This replaces `ShownUpdates`, the modes `whenShown` and `waitsWhileHidden`, the 
 
 ## 4. Threads
 
-The Swing thread runs Swing, and nothing that waits or grows with the data: no file access, and no measuring or parsing every row, as the freeze fixed in #104 did. Other work runs on workers from one class, `Workers`:
+The Swing thread runs Swing, and nothing that blocks or prepares at cost: no file access, and no measuring, parsing or sorting every row of a large list, as the freeze fixed in #104 did. Filling a component with rows prepared elsewhere is Swing's work. Other work runs on workers from one class, `Workers`:
 
 | Worker | For | Instead of |
 |---|---|---|
-| File work (`Workers.files()`, a bounded pool of platform threads) | Reads for pages and readings, and other short work off the Swing thread | The shared pool in `PageLoader` and the one-argument `supplyAsync` calls; `ResourceViewPanel`'s pool |
-| Serial paths (`Workers.strand()` for owners, `Workers.fileStrand()` for file work), each a `Strand` over the shared threads | Owners, and components whose state stays on one thread or whose order matters, as open archives | The own executors of `TextureThumbnails` and `ModLogoIcons` |
+| File work (`Workers.files()`, a bounded pool of platform threads) | Reads for pages, and other short work off the Swing thread | The shared pool in `PageLoader` and the one-argument `supplyAsync` calls; `ResourceViewPanel`'s pool |
+| Serial paths (`Workers.strand()` for owners, over the owners' threads; `Workers.fileStrand()` over the file threads), each a `Strand` | Owners and their `FileReading`s, and components whose state stays on one thread or whose order matters, as open archives | The own executors of `TextureThumbnails` and `ModLogoIcons` |
 | The project's write queue (`WriteQueue`, with its own serial worker from `Workers.projectWrites()`) | Every write of the pipeline, independent of unrelated reads, so closing can finish its writes | `ConfigChanges`' executor, which every category borrowed |
 | Timers (`Workers.later`, one scheduler) | Settle delays, retries, timeouts; a timer only hands work to another worker | `KeyAssignments`' and `ExternalEdits`' schedulers, `JsonStateWriter`'s scheduled flush |
 
@@ -181,7 +200,7 @@ The change pipeline ([CHANGE_PIPELINE.md](CHANGE_PIPELINE.md)) stays the one way
 - **The pipeline owns the project's write queue.** The project makes one `WriteQueue` for its pipeline and closes it before its change record; `ConfigChanges` makes none, and `ResourceEdits` and configuration settings write through the pipeline's. Its worker is separate from the shared file pool, so unrelated reads cannot delay writes or closing an empty queue.
 - **A category may write beside its value inside its own write task**, as `ResourceEdits` enables the managed pack in `options.txt` and writes its `pack.mcmeta`. Nothing writes the game's or the packs' files outside a write task.
 - **Companion's own files** (its state, script files, originals, decompiled sources) are not the pipeline's; they are written by their owners on serial workers.
-- **After a write, the category's owner fires its signal** if the value differs.
+- **After a write, the category's owner fires its signal** as its contract in section 1 says: a reading after it read the file again, the packs whenever Companion wrote them.
 
 ## 6. Game messages
 
@@ -201,19 +220,82 @@ connection.on(PackStackMessage.class, packs::told);
 
 ## 7. The rules
 
-These go into [AGENTS.md](../AGENTS.md) and are checked by an architecture test that reads the sources, so a new listener list or thread is found by the build, not by a review round:
+These go into [AGENTS.md](../AGENTS.md). The architecture test, which reads the sources, checks the structure it can see: threads and executors, async calls on the shared pool, lists of callbacks, file watchers, and the subscriptions left in `ui/`. Whether a signal means what its owner says, what runs on the Swing thread, whether a page reads through its loader, writes go through the pipeline and answers are matched to their connection is checked by tests of each feature and by review.
 
-1. State Companion shows has one owner, which compares and fires a `Signal` only on a change. No other listener lists for state; outcomes go through the action's future.
+1. State Companion shows has one owner, which fires a `Signal` as its contract in section 1 says: on a change, or where it was told something that may have changed what depends on it. No other listener lists for state; outcomes go through the action's future.
 2. A page reads and shows through `PageLoader` and follows signals only through it: no subscriptions, file reads or threads of its own, no reads in constructors or on navigation, and a read never changes an owner. A part of the window that outlives a project follows its owners through `CurrentProject.follows`; the architecture test counts the subscriptions left in `ui/`, each with its reason.
 3. Threads, executors and schedulers come from `Workers`, except the listed ones; no async call without an executor, and no `delayedExecutor` without one: work for later goes through `Workers.later`.
 4. Only `FileWatch` watches files, and only files Companion opened in another program. A file others write is read when it is shown and when the user comes back to Companion, through a `FileReading` where others than its page need the value; caches are keyed by what they cache and are never the truth.
 5. The game's and the packs' files are written only inside a pipeline write task, on the project's write queue.
 6. A game message is registered by the owners that handle it, on the connection.
-7. The Swing thread does nothing that waits or grows with the data.
+7. The Swing thread does nothing that blocks or prepares at cost.
 8. A problem of timing, staleness or reading twice is fixed in the system that owns it, never with a flag in a feature.
 9. Moving a feature onto a system deletes its old way in the same PR: no superseded route stays. A PR says how many production lines it adds and removes, as information; no PR is sized to balance them. The finished migration is judged as a whole, for being simpler than what it replaced.
 
 The test lists each exception with its reason. Adding one is a decision recorded in this document.
+
+## Where the code still differs
+
+Found on 2026-10-01 at `52ddd977`, after the migration's PRs merged, by an audit and two reviews of it. The list names every difference found so far, with the step that removes it or the reason it stays. When the code and this document disagree on something the list does not name, the code is changed; a difference found later is added here before it is fixed or kept.
+
+**Owners and signals**
+
+| Rule | Where | Step |
+|---|---|---|
+| A signal is never fired while holding the owner's lock (section 1) | `RuntimeIndexService.update` fires its status under `lifecycleLock`; `CompanionApplication.makeCurrent` fires the current project under `lifecycleLock` | 6 |
+| An owner publishes one consistent snapshot (section 1) | `GamePacks.gameDisconnected` clears its fields one by one without its lock, and its getters read them one by one | 4 |
+| An owner's lock only replaces its published value (section 1) | `ChangeRecord` schedules its save while holding its lock (`ChangeRecord:222-236`), and the save's writer shares a lock with its flush to disk (`JsonStateWriter:22-39`); `size()` and the other readers take the record's lock, so a reader on the Swing thread can wait for a flush | 2 for the count the Project tree reads; the rest of the record's readers with step 7 |
+| Connection-bound work compares connections (section 1) | `GameLocation` publishes no connection number and no process with its connection, only a way to send (`GameLocation:22`). `ChangePipeline` and `Reloads` therefore fail waiting requests when the connection becomes null, and a quick reconnect between two fires is not seen as another connection. | 3 |
+| A failure that must not be missed is published by its owner (section 1) | `CompanionApplication.lastIndexStatus` tells a failed runtime index once, on the follower's side | 6 |
+| Search follows state through a loader (section 3) | `SearchEverywherePopup` subscribes to the index status and searches again on each fire, also while hidden | 6 |
+
+**Pages and the Swing thread**
+
+| Rule | Where | Step |
+|---|---|---|
+| Navigation never reads files (section 3) | `NavigationService` checks a script exists and builds `ScriptView`, whose constructor reads the script, on the Swing thread (`NavigationService:630-645`, `ScriptView:55-61`) | 1 |
+| A page reads through `PageLoader` (section 3, rule 2) | `ResourceViewPanel` loads with its own task, cancellation and pending offset, and checks files on the Swing thread (`modified`, `ResourcePaths.of`); `CodeView` loads a local file on its own; `ConfigFileView` places a navigation's caret before its first read | 1 |
+| The same (rules 2, 7 and 8) | The Project tree: roots checked on the Swing thread, its own subscriptions and newest-wins, pushes from `MainWindow` and `CompanionApplication` ([PROJECT_TREE.md](PROJECT_TREE.md)) | 2 |
+| The same | `ModPanel` reads a mod's logo on its own, from `rebuild`, and shows it unless the page was disposed, also for a summary it no longer shows | 7 |
+| The Swing thread does no file access (section 4, rule 7) | `EditorLocation` checks whether a runtime source is a folder when a decompiled class opens; `DefinitionDetails` and `ResourcePaths` classify files while showing and on clicks; `Explorer` checks paths before opening them; a mod page's resources are sorted on the Swing thread, where only a whole pack's are prepared off it | 7 |
+| No read for a hidden page (section 3) | `InspectionSession.awaitReadiness` reads when readiness changes, also while the page is hidden; its live timer checks every second whether the page is shown | 5 |
+| A follow names what concerns the page (section 3) | The World page follows the datapacks and the world's reading, which follows the datapacks too, so one change can show an old snapshot and then read again. Measured before it changes. | 5 |
+| Caches are keyed by what they cache (section 2) | `TextureThumbnails` and `ModLogoIcons` keep an image after its file was replaced at the same path | 7 |
+| A reading publishes nothing once closed, and an older read nothing after a newer request (section 2) | `FileReading` checks both before it publishes, not together with publishing (`FileReading:135-144`): a `close` or a request between the check and the publication lets one more value out | 2 |
+| A navigation's selection is applied only while the navigation is current (section 3) | The key binding (`KeyBindingsPanel:253-278`), log line (`LogsPanel:208-241`), content kind (`ContentBrowser:98-114`) and resource (`ResourceBrowser:246-258`) a navigation asks for are selected after a later read, without checking that a newer navigation has not replaced it | 7 |
+| No read for a hidden page (section 3) | The Logs page's rows loader has no page (`LogsPanel:170`): a listing that finishes after the page was hidden starts a read of the shown file's rows while hidden | 7 |
+
+**Threads and messages**
+
+| Rule | Where | Step |
+|---|---|---|
+| No async call on the shared pool (rule 3) | Three `CompletableFuture.delayedExecutor` calls: `ChangePipeline:252`, `CompanionApplication:500` and `:596`. The architecture test does not know `delayedExecutor`. | 2 |
+| A game message is registered by its owners (section 6) | `CompanionSession` relays prepared files, server scripts and `RELAY_FAILED` through `CompanionApplication`, which keeps the server scripts' request and a switch over the refused message | 3 |
+
+**Kept, with their reason**
+
+- The Changes page parses key assignments beside their owner, and its read drops a change put back outside Companion: the recorded exception of section 3.
+- `ExternalEdits` tells the result of an adoption to the tab that opened the file in another program, as an event (section 1, outcomes), through a listener list the architecture test names.
+- `MainWindow` redraws the editor tabs' identities on the catalog and the item icons, and Search Everywhere on the catalog while it is shown: what shows outside a page is redrawn from the owners' values whenever they fire (`retitles`, section 3). Its subscription to the item icons is not removed when the window closes; that is fixed with step 2, which changes the window's follows.
+- `CatalogIcons` empties its cache on the catalog's signal: a cache emptied by its owner's signal, not a read.
+- The configuration pages read again after their own successful write. The writer marks the text saved and reports what it replaced; reading the file back shows it as the writer left it, since the draft is then no longer modified and `ConfigTextEditor.load` takes the file's text.
+- The Resource packs page's Files tab joins every pack, which is too slow to repeat whenever the page is shown, so it reads only on a pack, catalog or edit signal (`PackResourcesPanel:59-70`), not on show or the user's return. A resource another program creates or deletes in an enabled folder pack shows at the next such signal. Making the join cheap enough to repeat, or keyed by the packs' folders, is the way out; it is not planned yet.
+
+## After the migration
+
+Agreed on 2026-10-01, after an audit of the merged code:
+
+| Step | Content |
+|---|---|
+| 1 | Document tabs opened with what they show: scripts, resources, local source files and configuration files are read on file work before their tab exists ([EDITOR_LOADING.md](EDITOR_LOADING.md)) |
+| 2 | The Project tree's roots computed from published values, with the instance's folders as a reading ([PROJECT_TREE.md](PROJECT_TREE.md)); `FileReading`'s publication made one step with closing and newer requests; the architecture test catching `delayedExecutor` |
+| 3 | The remaining game messages registered by their owners; `GameLocation` publishing its connection's number and process, and waiting requests compared by them |
+| 4 | `GamePacks` reading pack files through `LocalFileSource` and `ArchiveEntrySource` instead of its own reader, and publishing one snapshot |
+| 5 | The hidden inspection read, and the World page's double read once measured |
+| 6 | The bounded splits of `CompanionApplication` (MCP lifecycle, game connection and launch) and of the mod's `CompanionAppClient` (installing and launching Companion), with A4. The runtime binding becomes state with a signal there, which removes the Project tree's two recorded exceptions; the index status is fired outside the lock, its failure published by its owner, and search follows it through a loader. |
+| 7 | The remaining file access on the Swing thread and the page reads of their own: `ModPanel`'s logo, `EditorLocation`, `DefinitionDetails`, `Explorer`, a mod page's resources, the Logs page's rows loader, and the image caches keyed by file version |
+
+Steps 1 and 2 are stacked: both change `NavigationService`. Step 3 touches other files and may run beside step 2.
 
 ## Order of work
 
@@ -238,12 +320,15 @@ UI work that follows no system, such as every page's loading, empty and failed s
 
 ## Tests
 
-- `Signal`: listeners in order, removal of one subscription. `FileReading`: read when first asked, not before; told only on another value; read again when the user comes back, not once closed; a failed read keeping the value and the next success told; reads never at once, with one paused mid-flight.
+- `Signal`: listeners in order, removal of one subscription. `FileReading`: read when first asked, not before; told on another value, on a refresh's first value where none was published, and on a success after a failure; read again when the user comes back, not once closed; a failed read keeping the value and the next success told; reads never at once, with one paused mid-flight.
 - `FileWatch`: a write of the followed file told and one of its neighbour not, two files of one folder, a stopped watch, a folder that cannot be watched.
 - `PageLoader`: hidden and shown, a signal during a read, several while hidden, a change that does not concern the page, a held page, a read under way when the page holds, a part of a page. The old modes' tests go with the modes.
 - Messages: two handlers in order, a handler of a detached scope not called, an answer to another connection not taken, a request without a handler refused, an unauthenticated message refused in the mod.
-- The architecture test: no listener list, thread, executor, watcher or one-argument async call outside the owners and exceptions it lists.
-- **Each moved page is tested along the user's path**, not only through its parts: the page built as the application builds it, opened through `NavigationService` as a click opens it, then shown. The test counts the reads: one when it opens; none when it is shown again with nothing changed; one after a signal while it was hidden; none when navigating to it while it is showing, apart from the selection asked for. The loader passing its own tests does not show that opening a page reads once.
+- The architecture test: no listener list, thread, executor, watcher or async call on the shared pool outside the owners and exceptions it lists. It checks structure, not behavior (section 7).
+- **Each moved page is tested along the user's path**, not only through its parts: the page built as the application builds it, opened through `NavigationService` as a click opens it, then shown. The test counts the reads, which depend on how the page follows:
+  - **A page that follows signals:** one when it opens; none when it is shown again with nothing changed; one after a signal while it was hidden; none when navigating to it while it is showing, apart from the selection asked for.
+  - **A page that reads whenever shown** (`readsWhenShown`): one each time it is shown and each time the user comes back while it is shown; a read that finds the same content changes nothing on screen, which the test counts apart from the reads.
+  - **A navigation that places a position in a viewer** asks for one read, or joins one already due. The loader passing its own tests does not show that opening a page reads once.
 - Each migration PR keeps the tests of what it moves.
 
 ## Not in this
