@@ -27,7 +27,7 @@ Seventeen kinds of tab implement `IEditorPanel`. The pages (World, Mod, Logs, Ch
 | `ScriptView` | Its constructor reads the script through `ScriptFiles` | Navigation checks that the file exists and builds the tab on the Swing thread (`NavigationService:630-645`). A moved or created script is read on file work (`:589`, `:608`). |
 | `CodeView`, a local `.java` file | `reload` reads on file work and keeps its own `ready` future | A tab closed before its read finishes still gets its text. A failed read leaves a blank tab, and its `ready()` fails the navigation, which reports it (`EditorTabs:198`, `NavigationService:531`). |
 | `ResourceView` (`ResourceViewPanel`) | The constructor starts a read with its own task, cancellation, `disposed` flag and pending offset; a failure shows its message with Retry | Several (below) |
-| `ConfigFileView` (`ConfigFilePanel`) | A `PageLoader` page that reads whenever shown; `ConfigTextEditor.load` keeps unsaved text | A navigation to an offset in a tab it just opened moves the caret before the first read (`ConfigFilePanel:82-84`), so the text arrives with the caret at its start. It never disposes its loader. |
+| `ConfigFileView` (`ConfigFilePanel`) | A `PageLoader` page that reads whenever shown; `ConfigTextEditor.load` keeps unsaved text | It never disposes its loader. A caret placed before its first read was suspected; the test of finish line 16 shows it lands, since `EditableTextPanel.load` keeps the caret. |
 
 `ResourceViewPanel`'s problems:
 
@@ -128,25 +128,25 @@ Each is a test along the user's path: the window built as the application builds
 **New behavior.** These are expected to fail on today's code; each is run there first to confirm.
 
 1. **A script opened from the tree** is read on a file worker, which the test records as `ScriptFileActionsTest` already records threads.
-2. **A configuration file opened at an offset**, as from a search result, shows the caret at that offset.
-3. **A resource editor with unsaved changes**, whose local file another program changed, keeps the changes when a navigation goes to an offset in it.
-4. **Opening a local resource** does no file access on the Swing thread: neither its time nor `ResourcePaths`.
-5. **Two navigations in a row** to different offsets in one tab, the first held in its open read, leave the caret at the second.
-6. **A moved resource preview** that is not selected: the move completes, and the preview shows its saved caret and scroll when selected.
-7. **A configuration tab closed** disposes its loader.
-8. **An open script with unsaved text whose file was deleted** is focused by a navigation, with its draft.
-9. **A resource or local `.java` file that cannot be read** fails the navigation with its reason and opens no tab.
-10. **Back to a resource or configuration tab** restores its caret and scroll.
+2. **A resource editor with unsaved changes**, whose local file another program changed, keeps the changes when a navigation goes to an offset in it.
+3. **Opening a local resource** does no file access on the Swing thread: neither its time nor `ResourcePaths`.
+4. **A moved resource preview** that is not selected: the move completes, and the preview shows its saved caret and scroll when selected.
+5. **A configuration tab closed** disposes its loader.
+6. **An open script with unsaved text whose file was deleted** is focused by a navigation, with its draft.
+7. **A resource or local `.java` file that cannot be read** fails the navigation with its reason and opens no tab.
+8. **Back to a resource or configuration tab** restores its caret and scroll.
 
-**Kept behavior.** These pass on today's code and must keep passing.
+**Kept behavior.** These pass on today's code and must keep passing. Two of them were expected to fail and did not: a configuration file opened at an offset, and two navigations in a row.
 
-11. **A log the game wrote to since:** navigating to an offset in it shows the offset in the new text.
-12. **A file that no longer exists**, as from history, with no tab open for it: navigating to it fails with "File does not exist" and opens no tab.
-13. **A moved or created script** opens while the project prepares a switch, and is refused once the project is replaced or retired (`ScriptFileActionsTest:173`, `:235`).
-14. **An open script with unsaved text** is focused by a navigation without being read again.
-15. **A resource from an archive** reads its source and the pack's copies once when opened. Its pack editor reads again only after a change it missed (`ResourceTabReadsTest`, counting both reads).
-16. **Back** to a script or `.java` tab restores its caret and scroll.
-17. **A resource that cannot be copied yet**, as a data resource before any world exists, opens with its original text and the editor's notice.
+9. **A log the game wrote to since:** navigating to an offset in it shows the offset in the new text.
+10. **A file that no longer exists**, as from history, with no tab open for it: navigating to it fails with "File does not exist" and opens no tab.
+11. **A moved or created script** opens while the project prepares a switch, and is refused once the project is replaced or retired (`ScriptFileActionsTest:173`, `:235`).
+12. **An open script with unsaved text** is focused by a navigation without being read again.
+13. **A resource from an archive** reads its source and the pack's copies once when opened. Its pack editor reads again only after a change it missed (`ResourceTabReadsTest`, counting both reads).
+14. **Back** to a script or `.java` tab restores its caret and scroll.
+15. **A resource that cannot be copied yet**, as a data resource before any world exists, opens with its original text and the editor's notice.
+16. **A configuration file opened at an offset**, as from a search result, shows the caret at that offset.
+17. **Two navigations in a row** to different offsets in one tab, the first held in its open read, leave the caret at the second.
 
 **How reads are held.** An open read runs on the file workers: fill them with blocked tasks before it runs, released in `finally`. No production hook is added for a test.
 
@@ -162,8 +162,8 @@ Each is a test along the user's path: the window built as the application builds
 
 The changes repeat one pattern across four kinds of tab, and the systems gain nothing. The risk is in the routes keeping their admission. Each commit compiles and passes:
 
-1. The kept-behavior tests (11 to 17), passing on today's code.
-2. The open reads and the routes through them, the queued caret move checking the navigation, `relocatePreview` reading every kind, view state for resource and configuration tabs, and `ready()` removed; tests 1 to 10.
+1. The kept-behavior tests (9 to 17), passing on today's code.
+2. The open reads and the routes through them, the queued caret move checking the navigation, `relocatePreview` reading every kind, view state for resource and configuration tabs, and `ready()` removed; tests 1 to 8.
 3. SYSTEMS.md section 3 and its lists.
 
 ## Not in this
