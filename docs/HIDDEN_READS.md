@@ -15,15 +15,15 @@ SYSTEMS.md's rule (section 3): no read for a hidden page; a page reads through i
 ## The change
 
 - **The session asks for a read through a signal, `readWanted()`.** It fires it in three cases: the compiler's readiness changed while it waited, the live interval after a read passed, or a tool was created. It no longer calls `refresh()` for any of them, and marks the read as wanted.
-- **The page follows that signal through the loader it already has.** `SubjectPanel`'s `redraws` loader adds `updates(session.readWanted(), session::readIfWanted)`. A shown page reads at once. A hidden one reads once when it is shown again, however often the signal fired meanwhile.
-- **The session checks the read is still wanted** when the page asks for it. Any read since, switching live reading off, or disposal answers it. This is what the loader's `updates` cannot know: it only redraws.
+- **The page follows that signal through the loader it already has**, with `starts(session.readWanted(), session::readIfWanted)`: the loader's entry for work a page runs itself, with its own runs and cancellation. A shown page reads at once. A hidden one reads once however often the signal fired, at the end of the Swing step that shows it again. GitHub's Codex found that the first version used `updates`, which is for redraws from memory (#130).
+- **The session checks the read is still wanted** when the page asks for it. Any read since or disposal answers it; switching live reading off answers only the live interval's request, not one the compiler or a new tool asked for.
   - A read the user starts in between is not replaced by the one asked for earlier.
   - A live read asked for while hidden is not started after live reading was switched off.
 - **The `visible` supplier goes**, and with it the poll.
 - What the user asks for, as Read Again, the side, choosing a tool or switching Read Live on, still reads at once: the page is shown when the user acts on it. A read already started finishes its tools after the page is hidden; that is the same read, not a new one.
-- When navigation shows a hidden page whose session wanted a read, that read starts and navigation's own Read Again then restarts it, costing one cancelled run. It stays.
+- When navigation shows a hidden page whose session wanted a read and reads it anew in the same step, the wanted read starts after that step and finds it answered, so the game is read once. A redraw the page missed still runs as it is shown, before the step goes on, as a navigation may choose a tab it adds.
 
-No mechanism is added: the loader's `updates` already waits while hidden and merges what fired.
+The loader gained one entry, `starts`, beside `updates`; the Project tree's listing of its Scripts folders on the user's return moved to it too, and `PageLoader.redraws(page)` became `withoutRead(page)`.
 
 ## Measured: the World page's two reads
 
