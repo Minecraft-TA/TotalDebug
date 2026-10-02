@@ -127,3 +127,7 @@ Each PR states its production lines added and removed; an infrastructure PR that
 10. **Search Everywhere** hidden with a query and a runtime: an index change does not search until it is shown, and then searches once with `open()`'s refresh. Fails on today's code.
 11. **Closing a project** closes every part in reverse order, attempts the rest after one fails, drains writes before the state and the change record, and runs `ResourceEdits`' cleanup.
 12. **The architecture test** finds a prohibited subscription in a moved category package. Kept: the navigation, history, `SubjectLinks`, project switch, startup and protocol suites, and `ModPartsTest`.
+
+## Decided on 2026-10-03: lean A4
+
+After #134 (the protocol as one table), #135 (the runtime's signals outside the lock) and #136 (the index's own failures), the user chose to stop the registry work: the category parts and service map (PR 4) and the pages, targets and Modpack rows from the categories (PR 5a) would each add more code than they remove, since every category would carry its own wiring that today is a few lines in a central switch. That pays off once categories come from outside Companion, so the registry is built with C3, when modules contribute rows and pages. A4 ends with the package split (5b): `ui/components/catalog` into one package per category, moved without change. The finish line above is C3's now; A4's is the three PRs and the split.
