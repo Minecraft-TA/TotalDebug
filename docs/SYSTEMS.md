@@ -244,7 +244,7 @@ Found on 2026-10-01 at `52ddd977`, after the migration's PRs merged, by an audit
 |---|---|---|
 | A signal is never fired while holding the owner's lock (section 1) | `RuntimeIndexService.update` fires its status under `lifecycleLock`; `CompanionApplication.makeCurrent` fires the current project under `lifecycleLock` | 6 |
 | An owner publishes one consistent snapshot (section 1) | `GamePacks.gameDisconnected` clears its fields one by one without its lock, and its getters read them one by one | 4 |
-| An owner's lock only replaces its published value (section 1) | `ChangeRecord` schedules its save while holding its lock (`ChangeRecord:222-236`), and the save's writer shares a lock with its flush to disk (`JsonStateWriter:22-39`); `size()` and the other readers take the record's lock, so a reader on the Swing thread can wait for a flush | 2 for the count the Project tree reads; the rest of the record's readers with step 7 |
+| An owner's lock only replaces its published value (section 1) | `ChangeRecord` schedules its save while holding its lock (`ChangeRecord:222-236`), and the save's writer shares a lock with its flush to disk (`JsonStateWriter:22-39`); `size()` and the other readers take the record's lock, so a reader on the Swing thread can wait for a flush. The count the Project tree reads takes no lock since #126. | 7 |
 | Connection-bound work compares connections (section 1) | `GameLocation` publishes no connection number and no process with its connection, only a way to send (`GameLocation:22`). `ChangePipeline` and `Reloads` therefore fail waiting requests when the connection becomes null, and a quick reconnect between two fires is not seen as another connection. | 3 |
 | A failure that must not be missed is published by its owner (section 1) | `CompanionApplication.lastIndexStatus` tells a failed runtime index once, on the follower's side | 6 |
 | Search follows state through a loader (section 3) | `SearchEverywherePopup` subscribes to the index status and searches again on each fire, also while hidden | 6 |
@@ -253,15 +253,11 @@ Found on 2026-10-01 at `52ddd977`, after the migration's PRs merged, by an audit
 
 | Rule | Where | Step |
 |---|---|---|
-| Navigation never reads files (section 3) | `NavigationService` checks a script exists and builds `ScriptView`, whose constructor reads the script, on the Swing thread (`NavigationService:630-645`, `ScriptView:55-61`) | 1 |
-| A page reads through `PageLoader` (section 3, rule 2) | `ResourceViewPanel` loads with its own task, cancellation and pending offset, and checks files on the Swing thread (`modified`, `ResourcePaths.of`); `CodeView` loads a local file on its own; `ConfigFileView` places a navigation's caret before its first read | 1 |
-| The same (rules 2, 7 and 8) | The Project tree: roots checked on the Swing thread, its own subscriptions and newest-wins, pushes from `MainWindow` and `CompanionApplication` ([PROJECT_TREE.md](PROJECT_TREE.md)) | 2 |
-| The same | `ModPanel` reads a mod's logo on its own, from `rebuild`, and shows it unless the page was disposed, also for a summary it no longer shows | 7 |
+| A page reads through `PageLoader` (section 3, rule 2) | `ModPanel` reads a mod's logo on its own, from `rebuild`, and shows it unless the page was disposed, also for a summary it no longer shows | 7 |
 | The Swing thread does no file access (section 4, rule 7) | `EditorLocation` checks whether a runtime source is a folder when a decompiled class opens; `DefinitionDetails` and `ResourcePaths` classify files while showing and on clicks; `Explorer` checks paths before opening them; a mod page's resources are sorted on the Swing thread, where only a whole pack's are prepared off it | 7 |
 | No read for a hidden page (section 3) | `InspectionSession.awaitReadiness` reads when readiness changes, also while the page is hidden; its live timer checks every second whether the page is shown | 5 |
 | A follow names what concerns the page (section 3) | The World page follows the datapacks and the world's reading, which follows the datapacks too, so one change can show an old snapshot and then read again. Measured before it changes. | 5 |
 | Caches are keyed by what they cache (section 2) | `TextureThumbnails` and `ModLogoIcons` keep an image after its file was replaced at the same path | 7 |
-| A reading publishes nothing once closed, and an older read nothing after a newer request (section 2) | `FileReading` checks both before it publishes, not together with publishing (`FileReading:135-144`): a `close` or a request between the check and the publication lets one more value out | 2 |
 | A navigation's selection is applied only while the navigation is current (section 3) | The key binding (`KeyBindingsPanel:253-278`), log line (`LogsPanel:208-241`), content kind (`ContentBrowser:98-114`) and resource (`ResourceBrowser:246-258`) a navigation asks for are selected after a later read, without checking that a newer navigation has not replaced it | 7 |
 | No read for a hidden page (section 3) | The Logs page's rows loader has no page (`LogsPanel:170`): a listing that finishes after the page was hidden starts a read of the shown file's rows while hidden | 7 |
 
@@ -269,14 +265,13 @@ Found on 2026-10-01 at `52ddd977`, after the migration's PRs merged, by an audit
 
 | Rule | Where | Step |
 |---|---|---|
-| No async call on the shared pool (rule 3) | Three `CompletableFuture.delayedExecutor` calls: `ChangePipeline:252`, `CompanionApplication:500` and `:596`. The architecture test does not know `delayedExecutor`. | 2 |
 | A game message is registered by its owners (section 6) | `CompanionSession` relays prepared files, server scripts and `RELAY_FAILED` through `CompanionApplication`, which keeps the server scripts' request and a switch over the refused message | 3 |
 
 **Kept, with their reason**
 
 - The Changes page parses key assignments beside their owner, and its read drops a change put back outside Companion: the recorded exception of section 3.
 - `ExternalEdits` tells the result of an adoption to the tab that opened the file in another program, as an event (section 1, outcomes), through a listener list the architecture test names.
-- `MainWindow` redraws the editor tabs' identities on the catalog and the item icons, and Search Everywhere on the catalog while it is shown: what shows outside a page is redrawn from the owners' values whenever they fire (`retitles`, section 3). Its subscription to the item icons is not removed when the window closes; that is fixed with step 2, which changes the window's follows.
+- `MainWindow` redraws the editor tabs' identities on the catalog and the item icons, and Search Everywhere on the catalog while it is shown: what shows outside a page is redrawn from the owners' values whenever they fire (`retitles`, section 3).
 - `CatalogIcons` empties its cache on the catalog's signal: a cache emptied by its owner's signal, not a read.
 - The configuration pages read again after their own successful write. The writer marks the text saved and reports what it replaced; reading the file back shows it as the writer left it, since the draft is then no longer modified and `ConfigTextEditor.load` takes the file's text.
 - The Resource packs page's Files tab joins every pack, which is too slow to repeat whenever the page is shown, so it reads only on a pack, catalog or edit signal (`PackResourcesPanel:59-70`), not on show or the user's return. A resource another program creates or deletes in an enabled folder pack shows at the next such signal. Making the join cheap enough to repeat, or keyed by the packs' folders, is the way out; it is not planned yet.
@@ -287,13 +282,13 @@ Agreed on 2026-10-01, after an audit of the merged code:
 
 | Step | Content |
 |---|---|
-| 1 | Document tabs opened with what they show: scripts, resources, local source files and configuration files are read on file work before their tab exists ([EDITOR_LOADING.md](EDITOR_LOADING.md)) |
-| 2 | The Project tree's roots computed from published values, with the instance's folders as a reading ([PROJECT_TREE.md](PROJECT_TREE.md)); `FileReading`'s publication made one step with closing and newer requests; the architecture test catching `delayedExecutor` |
+| 1 (#125) | Document tabs opened with what they show: scripts, resources, local source files and configuration files are read on file work before their tab exists ([EDITOR_LOADING.md](EDITOR_LOADING.md)) |
+| 2 (#126) | The Project tree's roots computed from published values, with the instance's folders as a reading ([PROJECT_TREE.md](PROJECT_TREE.md)); `FileReading`'s publication made one step with closing and newer requests; the architecture test catching `delayedExecutor` |
 | 3 | The remaining game messages registered by their owners; `GameLocation` publishing its connection's number and process, and waiting requests compared by them |
 | 4 | `GamePacks` reading pack files through `LocalFileSource` and `ArchiveEntrySource` instead of its own reader, and publishing one snapshot |
 | 5 | The hidden inspection read, and the World page's double read once measured |
 | 6 | The bounded splits of `CompanionApplication` (MCP lifecycle, game connection and launch) and of the mod's `CompanionAppClient` (installing and launching Companion), with A4. The runtime binding becomes state with a signal there, which removes the Project tree's two recorded exceptions; the index status is fired outside the lock, its failure published by its owner, and search follows it through a loader. |
-| 7 | The remaining file access on the Swing thread and the page reads of their own: `ModPanel`'s logo, `EditorLocation`, `DefinitionDetails`, `Explorer`, a mod page's resources, the Logs page's rows loader, and the image caches keyed by file version |
+| 7 | The remaining file access on the Swing thread and the page reads of their own: `ModPanel`'s logo, `EditorLocation`, `DefinitionDetails`, `Explorer`, a mod page's resources, the Logs page's rows loader, and the image caches keyed by file version. Also removed there: the Project tree's row-level sources (`TreeItem.source()` on Mods and Content), which only spare a repeated in-memory load of a row whose load a change overtook |
 
 Steps 1 and 2 are stacked: both change `NavigationService`. Step 3 touches other files and may run beside step 2.
 
