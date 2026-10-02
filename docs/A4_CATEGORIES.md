@@ -2,7 +2,7 @@
 
 A4 on the roadmap ([ROADMAP.md](ROADMAP.md)), with step 6 of the cleanup after the systems migration folded in ([SYSTEMS.md](SYSTEMS.md), "After the migration"). Written on 2026-10-03 from two inventories of the code at `2601a803`, then revised after three reviews by Codex, the last a pass for what is overbuilt (the user's requirement: lean infrastructure, every new type removing more than it adds). The user's decisions of 2026-10-03 are marked as such.
 
-**Finish line of A4:** a category that reads is a package of its own. Adding one edits none of `ProjectScope`, `NavigationService`, `ModTreeItems`, `FileTreeView`, the Changes page, `CompanionAppClient`, `TotalDebugClient` or the protocol's binding lists; it adds one entry to each side's list of categories. A category that writes also adds its kind of entry to the change record (`ChangeRecord.Target` and its stored form), which stays one sealed list with one codec until C3 decides how modules store their changes.
+**Finish line of A4:** a category that reads is a package of its own. Adding one edits none of `ProjectScope`, `NavigationService`, `ModTreeItems`, `FileTreeView` or the Changes page; it adds one entry to `Categories.all()`. A category with messages adds its lines to the protocol's table, and its mod part is wired in `TotalDebugClient`, the mod's one place of assembly (the user's decision of 2026-10-03, dropping the mod's category list as more code than it removes). A category that writes also adds its kind of entry to the change record (`ChangeRecord.Target` and its stored form), which stays one sealed list with one codec until C3 decides how modules store their changes.
 
 ## What is wrong
 
@@ -62,7 +62,7 @@ public interface Page<T extends CategoryTarget> {
 
 ### The list
 
-One explicit list per side (user's decision): `Categories.all()` in Companion, `ClientCategories.all()` in the mod. A new category adds one line.
+One explicit list (user's decision): `Categories.all()` in Companion. A new category adds one line. The mod has none (see "The mod").
 
 ### The protocol
 
@@ -70,11 +70,10 @@ One explicit list per side (user's decision): `Categories.all()` in Companion, `
 - **A test** checks the table: every id of `CompanionProtocol` bound once, each class once, each message travelling somewhere; the direction refusals keep their tests (#134).
 - **The mod's handlers.** A client category registers through `CompanionAppClient.on`. Binding is one per message type per connection, serialized with the connection's setup: a type registered after setup is bound to the current connection at once, a type registered during setup is bound once.
 - **Sending stays bound to its connection.** Answers that come later, as changes and reloads, keep the connection they were asked on and are refused after a reconnect (`send(int, …)`, `:474`); `ClientRelay` keeps its checks after the hand-off to the game thread (`:39`) and before assembling chunks (`:79`). What goes: the per-category send methods, replaced by `send(connection, message)`, and the exact duplicates (the Ready guard beside `listenAuthenticated`, the second authentication check in `sendExecutionResult`, `sendChangeResult` and `sendReloadResult`).
-- **The setters get owners.** Session opened and closed become the connection's signal; the pack catalog's handler becomes the catalog publisher's registration; installer progress goes to `CompanionLauncher`. Prepared-file retention and the handshake's replay stay with the connection.
 
-### The mod's split
+### The mod
 
-`CompanionAppClient` splits into `CompanionLauncher` (finding a running Companion, installing and starting it, the descriptor, the process and log pins, startup progress) and the connection. The synchronization between close and launch moves with them unchanged.
+Not split (user's decision, 2026-10-03): `TotalDebugClient` stays the place that wires the mod's parts, which share what the game plays, the pack publisher and the relay, and react to the same game events; a category list there would need a lifecycle interface larger than the wiring it replaces. `CompanionAppClient` keeps its four single-listener hooks and its launcher code.
 
 ### The runtime binding as state, and the index's transitions
 
@@ -106,7 +105,6 @@ In this order (user's decision on the order; the reviews split the runtime work 
 | # | Content | Deletes | Risk |
 |---|---|---|---|
 | 1 (#134) | One table of the protocol's messages, direct and relay apart; the mod's handler binding one per type per connection; `send(connection, message)`; the protocol test | `ProtocolBindings`' and `RelayedMessages`' per-category lines, the per-category send methods, the exact duplicate guards | medium |
-| 2 | `CompanionLauncher` and the connection; the setters' owners; the mod's categories registering from `ClientCategories.all()` | the four setters, `TotalDebugClient`'s per-category wiring | medium |
 | 3a | The publication boundary at the named callers; `runtimeChanged()` and the window's one ordered follower; the runtime closing on EMPTY or a stale index inside the transition; the cached-sources follow rebound | the seven `runtimeChanged` relays, the decompiled row's recorded exception, the follower's runtime closing | high |
 | 3b | Admission on each job, outcomes accepted behind a switch; failures published by the index service; Search Everywhere through a loader | `lastIndexStatus` and its follower branch, the popup's own subscription | high |
 | 4 | `ProjectPart`, the service map and `Categories.all()`: services, routes and Changes labels off `ProjectScope`; opening and closing with unwinding | `ProjectScope`'s 14 category fields, `listen`'s category routes, `changeLabels` | medium |
