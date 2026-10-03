@@ -131,3 +131,20 @@ Each PR states its production lines added and removed; an infrastructure PR that
 ## Decided on 2026-10-03: lean A4
 
 After #134 (the protocol as one table), #135 (the runtime's signals outside the lock) and #136 (the index's own failures), the user chose to stop the registry work: the category parts and service map (PR 4) and the pages, targets and Modpack rows from the categories (PR 5a) would each add more code than they remove, since every category would carry its own wiring that today is a few lines in a central switch. That pays off once categories come from outside Companion, so the registry is built with C3, when modules contribute rows and pages. A4 ends with the package split (5b): `ui/components/catalog` into one package per category, moved without change. The finish line above is C3's now; A4's is the three PRs and the split.
+
+## As built (2026-10-03)
+
+The user revised "lean A4" the same day: judged on cleanliness, not line count, A4 also gives each category its page. The stack, unmerged by the user's decision:
+
+| PR | Content |
+|---|---|
+| #134 | The protocol's messages as one table; the mod's generic sends |
+| #135 | The runtime's and the index's signals on strands, fired once the lifecycle section that changed them ended; one ordered window follower |
+| #136 | The index tells its own failures; a failure found before a job counts only where the pending work was not replaced since |
+| #137 | One package per category under `ui/categories`, with its panels and tab; the mixed tests split by category |
+| #138 | Each category's `Page` opens, names and reveals its target; the targets stay plain data under a sealed `CategoryTarget` in `navigation` (the user's decision: catalog, pack and search code create them) |
+
+Not done, by design:
+- **`ProjectScope`'s typed fields stay**: a class-keyed service map would read worse than `project.keyBindings()`.
+- **The Modpack rows and the tree's reveals stay in the tree package**: they encode how the tree is organized (row names, a mod page's tab groups, the other namespaces), which is the tree's; each page asks the tree to reveal its target. Rows contributed from outside come with C3, with their published sources and signals.
+- **The mod keeps `TotalDebugClient` as its one place of assembly.**
