@@ -170,11 +170,11 @@ this.loader = new PageLoader<>(this::read, this::show, this::fail)
 - **A read-only tab does not follow its file**: it shows the file as read when it was opened or last navigated to. Mod archives do not change while the game runs, and the logs have their own page, which reads whenever it is shown.
 - **A failed open read** fails the navigation with its reason and opens no tab.
 
-**The Project tree computes its roots; it reads nothing to decide them.** `FileTreeView.syncRoots()` builds them on the Swing thread from what the current project's owners published: the catalog's shown index, the runtime's sources, the change count (`ChangeRecord.count()`, which takes no lock), what the game plays and the server's datapacks, the world as read last (`WorldReading.published()`) and the instance's folders. It follows those owners through `CurrentProject.follows`, the current project itself, the runtime binding through `runtimeChanged` (which has no signal yet, A4), and the user's return, which lists the loaded Scripts folders again through `PageLoader.withoutRead(tree).starts`.
+**The Project tree computes its roots; it reads nothing to decide them.** `FileTreeView.syncRoots()` builds them on the Swing thread from what the current project's owners published: the catalog's shown index, the runtime's sources, the change count (`ChangeRecord.count()`, which takes no lock), what the game plays and the server's datapacks, the world as read last (`WorldReading.published()`) and the instance's folders. It follows those owners through `CurrentProject.follows`, the current project itself, the runtime binding through `ProjectScope.runtimeChanged` (#135), and the user's return, which lists the loaded Scripts folders again through `PageLoader.withoutRead(tree).starts`.
 
 - **Signals only say when to compute; sources decide what loads.** Each root is built from a source, an immutable value of what its rows show, and its rows, also those the user expands later, are built from it. A root whose source equals the one shown keeps its node and item; another source replaces the item and loads the rows again, its own (`ROWS`, as a count of changes or the logs) or also every row loaded below (`BELOW`, as a new catalog index). A root whose rows were never loaded stays unloaded. A row may name its source too, and keeps its item, and a load under way below it, while that source is the same.
 - **A reveal computes the roots first**, in the Swing step it runs, and takes the caller's validity, which it asks in the step that selects the row: a reveal overtaken while rows load below its root changes nothing. A reveal that selects ends any restoration of rows a reload under way would put back. A script action's restoration takes the action's validity the same way.
-- **The decompiled sources row subscribes to its decompiler's `cached` signal**, a recorded exception until the runtime binding has a signal (A4). It is built for one binding and replaced with it, and loads its rows again only where they were loaded.
+- **The decompiled sources row subscribes to its decompiler's `cached` signal**, a recorded exception: it is built for one binding and replaced with it when `runtimeChanged` fires, so it follows that binding's decompiler for exactly its own life, and loads its rows again only where they were loaded.
 
 This replaces `ShownUpdates`, the modes `whenShown` and `waitsWhileHidden`, the subscriptions pages hold themselves, the reads in constructors, the `refresh()` calls on navigation and in the `model/*View` classes, and `CompanionUi.catalogChanged` and `changesRecorded`.
 
@@ -216,7 +216,7 @@ connection.on(PackStackMessage.class, packs::told);
 - **Answers are matched on connection and request**, as the change and reload answers are since #107. Each owner takes the `RELAY_FAILED` of its own requests, by the refused message and its id.
 - **In the mod**, `CompanionAppClient` registers a request's handler through one method (`on`) that checks the connection is authenticated and passes its number; the game listens for every request the protocol lets Companion send it, and a request that has no handler is logged and ignored (#134). The protocol's messages are one table in `ProtocolBindings`. `TotalDebugClient` stays the one place that wires the mod's parts together, and `CompanionAppClient` keeps its four single-listener hooks (session opened, session closed, the pack catalog, startup progress): a signal type in the mod for one listener each would add code and remove none (decided on 2026-10-03).
 - What stays in `CompanionApplication` is the application's own messages: connection, focus and inspection.
-- This is the first part of A4, category registration on the roadmap; A4 then lets a category register its pages and Modpack rows the same way.
+- The protocol as one table was A4's first part (#134). Pages came per category with #138; Modpack rows stay with the Project tree, and registration from outside Companion comes with C3 ([A4_CATEGORIES.md](A4_CATEGORIES.md)).
 
 ## 7. The rules
 
@@ -238,16 +238,11 @@ The test lists each exception with its reason. Adding one is a decision recorded
 
 Found on 2026-10-01 at `52ddd977`, after the migration's PRs merged, by an audit and two reviews of it. The list names every difference found so far, with the step that removes it or the reason it stays. When the code and this document disagree on something the list does not name, the code is changed; a difference found later is added here before it is fixed or kept.
 
-**Owners and signals**
-
-| Rule | Where | Step |
-|---|---|---|
-| A signal is never fired while holding the owner's lock (section 1) | `RuntimeIndexService.update` fires its status under `lifecycleLock`; `CompanionApplication.makeCurrent` fires the current project under `lifecycleLock` | A4 |
-| A failure that must not be missed is published by its owner (section 1) | `CompanionApplication.lastIndexStatus` tells a failed runtime index once, on the follower's side. Publishing it from `RuntimeIndexService` needs index work bound to the project that started it across switches ([LAST_DIFFERENCES.md](LAST_DIFFERENCES.md), part 1) | A4 |
-| Search follows state through a loader (section 3) | `SearchEverywherePopup` subscribes to the index status and searches again on each fire, also while hidden | A4 |
+None open. The last three, all in owners and signals, closed in A4: the runtime's and the index's signals fire after the lifecycle section that changed them (#135); the index tells its own failures, and `lastIndexStatus` went (#136); Search Everywhere no longer searches while hidden (#136).
 
 **Kept, with their reason**
 
+- Search Everywhere subscribes to the index status itself rather than through a `PageLoader`, and searches on a status change only while open; `open()` searches when it is shown (#136). The popup is not a page, and a loader for one subscription would add more than it removes.
 - The Changes page parses key assignments beside their owner, and its read drops a change put back outside Companion: the recorded exception of section 3.
 - `ExternalEdits` tells the result of an adoption to the tab that opened the file in another program, as an event (section 1, outcomes), through a listener list the architecture test names.
 - `MainWindow` redraws the editor tabs' identities on the catalog and the item icons, and Search Everywhere on the catalog while it is shown: what shows outside a page is redrawn from the owners' values whenever they fire (`retitles`, section 3).
@@ -270,7 +265,7 @@ Agreed on 2026-10-01, after an audit of the merged code:
 | 3 (#128) | The remaining game messages registered by their owners ([GAME_MESSAGES.md](GAME_MESSAGES.md)); the connection's number was dropped in the plan's review, connection-bound work as section 1 describes it |
 | 4 (#129) | `GamePacks` reading pack files through `LocalFileSource` and `ArchiveEntrySource` instead of its own reader, and publishing one snapshot ([GAME_PACKS.md](GAME_PACKS.md)) |
 | 5 (#130) | The hidden inspection read, through `PageLoader.starts`; the World page's double read measured and kept ([HIDDEN_READS.md](HIDDEN_READS.md)) |
-| 6 | Deferred into A4 by the user's decision on 2026-10-02: the bounded splits of `CompanionApplication` and `CompanionAppClient`, the runtime binding as state with a signal, the index status fired outside the lock and published by its owner, and search through a loader. They sit in the riskiest lifecycle code and fix pushes that work today |
+| 6 (A4, #135, #136) | Moved into A4 by the user's decision on 2026-10-02: the runtime binding's signal and the index status fired outside the lock (#135), the index's failures told by the index, and no search while hidden (#136). The splits of `CompanionApplication` and `CompanionAppClient` were not made ([A4_CATEGORIES.md](A4_CATEGORIES.md), "Not split") |
 | 7 (#131-#133) | A save that waits for no disk (#132); file access off the Swing thread and thumbnails keyed by version (#131); a navigation's selection lasting while its page is shown, the mod page's logo and the Logs rows loader on their pages (#133) ([LAST_DIFFERENCES.md](LAST_DIFFERENCES.md)). Kept instead: the mod logo cache, the tree's row sources |
 
 Steps 1 and 2 are stacked: both change `NavigationService`. Step 3 touches other files and may run beside step 2.
@@ -292,7 +287,7 @@ PRs on 1.21.1, stacked, each reviewed until clean. A shared mechanism comes with
 | 8b | The current project as state (`CurrentProject`), whose signals the main window follows | the `CompanionUi` relays and their scope checks |
 | 9 | Files read when shown and when the user comes back to Companion; `FileWatch` only for files opened in another program; the decompiled sources on a signal | `KeyAssignments`; the watches of `options.txt`, `saves`, the current world, its datapacks, the Project tree's folders and the decompiled sources; `FileReading`'s watch, settle, retries and counter; `FileWatch`'s ancestors, links, retries and pauses |
 
-After the messages, A4 continues with categories registering their pages and Modpack rows. Splitting `CompanionApplication` (the game connection and the MCP server into their own classes) and the mod's `CompanionAppClient` (launching Companion) is easier then and is decided at that point.
+A4 followed (#134-#138): the protocol as one table, the runtime's and the index's signals, one package and one `Page` per category. Splitting `CompanionApplication` and the mod's `CompanionAppClient` was decided against there.
 
 UI work that follows no system, such as every page's loading, empty and failed states through `BrowserBody`, the wrong reason when the catalog is missing, and command text against [UI_GUIDE.md](UI_GUIDE.md), goes in on its own meanwhile.
 

@@ -12,10 +12,12 @@ Agreed order of work from 2026-09-28. [VISION.md](../VISION.md) says where Total
 
 ## In flight
 
-| PR | Item | Next |
-|---|---|---|
-| [#75](https://github.com/Minecraft-TA/TotalDebug/pull/75) | Game rules, live or in `level.dat` | Review, merge |
-| [#76](https://github.com/Minecraft-TA/TotalDebug/pull/76) | Mixins row | Review, merge |
+Nothing. Parked, from 2026-09-28, before A2 to A4, conflicting with `1.21.1` and to be rebuilt on it rather than rebased:
+
+| PR | Item |
+|---|---|
+| [#75](https://github.com/Minecraft-TA/TotalDebug/pull/75) | Game rules, live or in `level.dat` |
+| [#76](https://github.com/Minecraft-TA/TotalDebug/pull/76) | Mixins row |
 
 Game options (B2) and the README collage of the new features are paused until asked for again.
 
@@ -44,8 +46,8 @@ Today each write category decides for itself whether the game runs, is connected
 | **A2 Mod sides and relay** (designed in `docs/MOD_SIDES.md`; layer 1 merged as #79; `/decompile` and its plumbing removed in #80; layer 2, the relay, merged as #81; the server class handshake replaced by a per-run link check, merged as #84; layer 3, the world's datapacks and data reload as server operations, merged as #94 and #95; layer 4, remote servers, decided as proposed and merged as #99 and #100; A2 is done but for game rules, #75) | Split the mod into common, client and server parts. One relay carries messages addressed to the server through the client, both ways, and replaces the per-feature payloads. Datapack reload, the datapack stack and game rules move to the server part, with an operator check like `ServerScriptPolicy`. | A1 | No client class calls `getSingleplayerServer()`. Datapack reload and game rules work on a remote server for an operator. |
 | **A3 Change pipeline** (designed in `docs/CHANGE_PIPELINE.md`; layer 1, the pipeline with key bindings, merged as #90; layer 2, resources, merged as #91; layer 3, a reload queue per owner, merged as #92; layer 4, pack order, merged as #97 and #98; layer 5, configuration, merged as #101; layer 6, the Changes page through the categories' labels, merged as #102; A3 is done) | One path for a change: the side that owns it, live apply, offline write, change record, revert, conflict check. Configuration, key bindings, resources, textures, pack order and game rules move onto it. When it cannot run, it names the exact requirement. | A1; A2 for server-owned changes | Each category keeps only its own reading and writing of values. |
 | **Reload updates** (designed in `docs/RELOAD_UPDATES.md`; steps 1, 2 and 5 merged as #105 to #108; step 3 deferred; step 4, the icon archive, is #111, its remaining cost #110) | Each page follows only what it shows and waits while hidden; the game sends only what a reload changed, after it ended; the catalog splits into what a game run fixes and names and tints; the icon archive is rebuilt only when what it holds differs; `options.txt` is watched for key assignments. | A3 | Enabling a resource pack without language files updates the Packs and Files tabs and nothing else; a reload that changed nothing redraws nothing. |
-| **Systems** (designed in `docs/SYSTEMS.md`, 2026-09-30) | The few systems every feature uses: owners with signals, one file watcher, one page loader, one set of workers, the pipeline's write queue, messages registered by their owners; rules in AGENTS.md checked by an architecture test. Features wait until it is done. | A3, reload updates | The architecture test lists no exception the design does not name; no page reads twice or while hidden. |
-| **A4 Category registration** | A category registers its protocol handlers on both sides, its project service and its Modpack rows. The built-in form of [Modpack rows as an extension point](MODPACK.md#modpack-rows-as-an-extension-point). `ui/components/catalog` splits into one package per category. | Systems | Adding a category does not edit `CompanionApplication`, `CompanionAppClient` or `ProjectScope`. |
+| **Systems** (designed in `docs/SYSTEMS.md`, 2026-09-30; the migration merged as #112 to #123, its cleanup as #125 to #133 and in A4; done, with the exceptions SYSTEMS.md keeps) | The few systems every feature uses: owners with signals, one file watcher, one page loader, one set of workers, the pipeline's write queue, messages registered by their owners; rules in AGENTS.md checked by an architecture test. Features wait until it is done. | A3, reload updates | The architecture test lists no exception the design does not name; no page reads twice or while hidden. |
+| **A4 Category registration** (designed in `docs/A4_CATEGORIES.md`; merged as #134 to #138 on 2026-10-05; the registry from outside Companion moved to C3 by the user's decision; A4 is done) | A category registers its protocol handlers on both sides, its project service and its Modpack rows. The built-in form of [Modpack rows as an extension point](MODPACK.md#modpack-rows-as-an-extension-point). `ui/components/catalog` splits into one package per category. | Systems | Each category is one package with its own `Page`. Adding one without editing `CompanionApplication`, `CompanionAppClient` or `ProjectScope` is C3's finish line now. |
 
 ### B. Modpack content
 
