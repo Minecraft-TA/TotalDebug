@@ -1,5 +1,7 @@
 # Test audit, 21 September 2026
 
+What landed since and what M2 does next: [TEST_SUITE.md](TEST_SUITE.md).
+
 The first cleanup should target desktop interference and oversized fixtures. Test count alone is a poor guide: 1,265 of the 1,511 reported module tests take less than 100 ms each. Three Companion indexing suites contain 29 tests but account for 134.33 seconds, or 55% of Companion's reported execution time.
 
 This is an investigation. No production code, test cases, or Gradle task definitions were changed.
@@ -46,7 +48,7 @@ Source inspection identifies several additional routes:
 | [DebuggerFramesPaneTest](../companion/src/test/java/com/github/minecraft_ta/totalDebugCompanion/ui/views/debugger/DebuggerFramesPaneTest.java) | Shows a 500 by 300 frame at its default location to exercise a context menu. |
 | [BreakpointsWindowTest](../companion/src/test/java/com/github/minecraft_ta/totalDebugCompanion/ui/views/debugger/BreakpointsWindowTest.java) | Constructs a dialog with a null owner and shows it in three tests. The production dialog centers itself relative to its owner. |
 
-Other tests already place owners at `(-20000,-20000)` and disable focus. Examples include `EditorTabsTest`, `UsagesViewPanelTest`, and `ExpressionCompletionSupportUiTest`. [OffscreenPopupFactory](../companion/src/test/java/com/github/minecraft_ta/totalDebugCompanion/OffscreenPopupFactory.java) also exists, but there is no suite-wide window isolation rule. Offscreen owner placement alone does not guarantee popup isolation when popup code adjusts positions to screen bounds.
+Other tests already place owners at `(-20000,-20000)` and disable focus. Examples include `EditorTabsTest`, `UsagesViewPanelTest`, and `ExpressionCompletionSupportUiTest`. [OffscreenPopupFactory](../companion/src/test/java/com/github/minecraft_ta/totalDebugCompanion/testui/OffscreenPopupFactory.java) also exists, but there is no suite-wide window isolation rule. Offscreen owner placement alone does not guarantee popup isolation when popup code adjusts positions to screen bounds.
 
 Recommendation: use a shared fixture that configures location and focus before showing a window, and disposes it on the EDT. Add a guard that detects onscreen windows, including transient popups. A teardown-only check can miss windows shown and disposed inside one test. Keep genuine OS focus and monitor-edge tests in an explicit desktop task on an isolated desktop. Their behavior cannot be validated by simply disabling focus or moving everything offscreen.
 
